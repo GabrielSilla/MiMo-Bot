@@ -55,6 +55,9 @@ public:
         }
     }
 
+    // Ha atividade de IA na tela agora (o LED fica apagado enquanto isso).
+    bool showing() const { return _quietFor && millis() - _quietAt < _quietFor; }
+
     // Chamar todo loop().
     void apply(Personality& personality, unsigned long now) {
         char source[10], kind[8], text[72];
@@ -75,6 +78,9 @@ public:
         }
         if (!_enabled) return;
         if (!strcmp(kind, "idle")) { clear(personality, now); return; }
+        // ocupada: ate o proximo evento; aviso ou fim: enquanto o texto aparece
+        _quietAt = millis();
+        _quietFor = (!strcmp(kind, "done") || !strcmp(kind, "error") || !strcmp(kind, "ask")) ? 12000UL : 180000UL;
 
         char message[96];
         snprintf(message, sizeof(message), "%s: %s", source, text);
@@ -101,9 +107,11 @@ private:
     size_t _length = 0;
     unsigned long _lineAt = 0;
     unsigned long _busyAt = 0;
+    unsigned long _quietAt = 0, _quietFor = 0;
 
     void clear(Personality& personality, unsigned long now) {
         _busyAt = 0;
+        _quietFor = 0;
         personality.onFaceCommand("NEUTRAL", now);
         personality.onMessageCommand("", now);
     }

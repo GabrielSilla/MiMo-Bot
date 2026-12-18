@@ -42,7 +42,8 @@ public:
         }
 
         FaceState state = personality.currentState();
-        updateLed(state);
+        if (dev && dev->showing()) setLed(false, false, false);  // IA trabalhando: LED apagado
+        else updateLed(state);
         updateTouch(personality, state, now, touchedNow);
     }
 
