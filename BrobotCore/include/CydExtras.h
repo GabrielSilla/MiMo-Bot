@@ -16,6 +16,7 @@
 #include "DeviceSettings.h"
 #include "CydStandalone.h"
 #include "CydSpotify.h"
+#include "CydDev.h"
 #include "PongGame.h"
 #include "RpgBattle.h"
 
@@ -150,6 +151,8 @@ public:
         }
         return true;
     }
+
+    CydDev* dev = nullptr;  // botao IA do menu
 
     bool menuOpen() const { return _menuOpen; }
     bool musicOpen() const { return _menuOpen && _menuPage == PAGE_MUSIC; }
@@ -329,7 +332,7 @@ private:
     // Botoes da pagina, contando o VOLTAR/FECHAR no fim.
     static int pageCount(MenuPage p) {
         switch (p) {
-            case PAGE_MAIN: return 8;    // Tema, Cor, Brilho, CRT, Jogos, Rede, Musica, Fechar
+            case PAGE_MAIN: return 9;    // Tema, Cor, Brilho, CRT, Jogos, Rede, Musica, IA, Fechar
             case PAGE_THEME: return 9;   // 8 temas + Voltar
             case PAGE_COLOR: return 7;   // 6 cores + Voltar
             case PAGE_BRIGHT: return 6;  // 5 niveis + Voltar
@@ -349,12 +352,13 @@ private:
         y = TOP + (AREA_H - (rows * h + (rows - 1) * GAP)) / 2 + (i / cols) * (h + GAP);
     }
 
-    static void tileLabel(MenuPage p, int i, const DeviceSettings& settings, char* out, size_t n) {
+    void tileLabel(MenuPage p, int i, const DeviceSettings& settings, char* out, size_t n) const {
         if (i == pageCount(p) - 1) { snprintf(out, n, p == PAGE_MAIN ? "FECHAR" : "VOLTAR"); return; }
         switch (p) {
             case PAGE_MAIN: {
-                static const char* L[] = {"TEMA", "COR", "BRILHO", "", "JOGOS", "REDE", "MUSICA"};
+                static const char* L[] = {"TEMA", "COR", "BRILHO", "", "JOGOS", "REDE", "MUSICA", ""};
                 if (i == 3) snprintf(out, n, "CRT\n%s", settings.scanlinesEnabled() ? "SIM" : "NAO");
+                else if (i == 7) snprintf(out, n, "IA\n%s", dev && dev->enabled() ? "SIM" : "NAO");
                 else snprintf(out, n, "%s", L[i]);
                 break;
             }
@@ -375,6 +379,7 @@ private:
                     _menuOpen = false;
                 } else {
                     if (i == 6) { _menuPage = PAGE_MUSIC; return; }
+                    if (i == 7) { if (dev) dev->toggle(); _menuOpen = false; return; }
                     _menuPage = (i == 0) ? PAGE_THEME : (i == 1) ? PAGE_COLOR : (i == 2) ? PAGE_BRIGHT : (i == 4) ? PAGE_GAMES : PAGE_NET;
                     if (_menuPage == PAGE_NET) _netAction = NET_TEST;  // mede ao abrir
                 }

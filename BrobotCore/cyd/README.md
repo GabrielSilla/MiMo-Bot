@@ -71,3 +71,4 @@ driver CH340 para a porta COM.
 - **MUSICA (Spotify)**: controle pela Web API, sem PC. Exige Premium e um app em developer.spotify.com
   com retorno `http://127.0.0.1:8888/callback`. Login em `http://<IP da placa>` (PKCE; expira em ~6 meses).
 - Enquanto o Spotify toca, o Peemo danca e mostra a faixa (consulta a cada 5 s).
+- **IA sem o Sender**: `peemo-mini/` envia o que o Claude Code e o Cursor fazem (Wi-Fi `/ai` ou USB `@AI|...`); botao IA no menu.

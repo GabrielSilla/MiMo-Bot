@@ -113,7 +113,8 @@ Personality personality;
 #include "CydExtras.h"
 CydExtras cydExtras;  // LED RGB + toque da CYD (ver CydExtras.h)
 CydStandalone cydStandalone;
-CydSpotify cydSpotify;  // hora, clima, rede e lembretes sem PC
+CydSpotify cydSpotify;
+CydDev cydDev;  // hora, clima, rede e lembretes sem PC
 #endif
 DeviceSettings deviceSettings;
 PongGame pongGame;
@@ -203,6 +204,9 @@ portalState.message = "Acesse a rede Peemo-Setup. http://192.168.4.1 para config
         // Any byte on USB means a PC is already there — no point burning
         // ~25s on networks, or sitting in the portal, before it can talk to
         // Peemo. The bytes stay buffered for loop() to read.
+#if BROBOT_CYD
+        if (usbLink.peek() == '@') { while (usbLink.available() > 0) usbLink.read(); }
+#endif
         return usbLink.available() > 0;
     });
 
@@ -236,6 +240,9 @@ portalState.message = "Acesse a rede Peemo-Setup. http://192.168.4.1 para config
     personality.begin(millis());
 #if BROBOT_CYD
     cydStandalone.begin(personality, deviceSettings, millis());
+    cydDev.begin();
+    cydSpotify.dev = &cydDev;
+    cydExtras.dev = &cydDev;
     cydSpotify.begin();
 #endif
 }
@@ -266,7 +273,12 @@ void loop() {
 
     // Always listened to, WiFi up or not: that is how a PC that just plugged
     // in gets its first PING answered and gets to send `HOST USB`.
+#if BROBOT_CYD
+    if (!usbActive) cydDev.readSerial(usbLink);
+    if (usbLink.available() > 0 && (usbActive || usbLink.peek() != '@')) {
+#else
     if (usbLink.available() > 0) {
+#endif
         protocol.poll(usbLink, now);
         if (protocol.takeHostUsbPing()) {
             if (!usbActive) {
@@ -348,6 +360,7 @@ void loop() {
     cydStandalone.update(personality, now, pcConnected, cydActive && !cydExtras.menuOpen());
     cydSpotify.setActive(cydExtras.musicOpen());
     cydSpotify.dance(personality, now);
+    cydDev.apply(personality, now);
     cydSpotify.command(cydExtras.takeMusicAction());
     switch (cydExtras.takeNetAction()) {
         case CydExtras::NET_TEST: cydStandalone.requestSpeedTest(); break;

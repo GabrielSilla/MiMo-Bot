@@ -13,6 +13,8 @@
 #include <Preferences.h>
 #include <WebServer.h>
 #include <WiFi.h>
+#include <ESPmDNS.h>
+#include "CydDev.h"
 #include "psa/crypto.h"
 #include "Personality.h"
 
@@ -32,6 +34,9 @@ struct CydSpotifyInfo {
 class CydSpotify {
 public:
     enum Command { NONE, PREVIOUS, PLAY_PAUSE, NEXT, VOL_DOWN, VOL_UP };
+
+    // Atividade das IAs: usa este mesmo servidor web (rota /ai).
+    CydDev* dev = nullptr;
 
     void begin() {
         Preferences p;
@@ -414,7 +419,12 @@ private:
             page(ok ? String("<p><b>Pronto!</b> Abra MUSICA no menu do Peemo.</p>")
                     : "<p>O Spotify recusou. Confira o Client ID e tente de novo.</p>" + startForm());
         });
+        _server->on("/ai", HTTP_GET, [this]() {
+            if (dev) dev->push(_server->arg("s").c_str(), _server->arg("k").c_str(), _server->arg("t").c_str());
+            _server->send(200, "text/plain", "ok");
+        });
         _server->begin();
+        if (MDNS.begin("peemo")) MDNS.addService("http", "tcp", 80);  // http://peemo.local
     }
 
     // --- leitura minima de JSON --------------------------------------------
