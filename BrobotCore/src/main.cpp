@@ -347,6 +347,7 @@ void loop() {
     cydExtras.updateGames(pongGame, rpgBattle, now, display.cydTouched(), display.cydTouchX());
     cydStandalone.update(personality, now, pcConnected, cydActive && !cydExtras.menuOpen());
     cydSpotify.setActive(cydExtras.musicOpen());
+    cydSpotify.dance(personality, now);
     cydSpotify.command(cydExtras.takeMusicAction());
     switch (cydExtras.takeNetAction()) {
         case CydExtras::NET_TEST: cydStandalone.requestSpeedTest(); break;

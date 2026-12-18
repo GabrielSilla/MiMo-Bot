@@ -14,6 +14,7 @@
 #include <WebServer.h>
 #include <WiFi.h>
 #include "psa/crypto.h"
+#include "Personality.h"
 
 struct CydSpotifyInfo {
     bool linked = false;    // ja autorizado
@@ -42,7 +43,26 @@ public:
         xTaskCreatePinnedToCore(taskEntry, "spotify", 12288, this, 1, nullptr, 0);
     }
 
-    // So consulta o Spotify com a tela MUSICA aberta.
+    // Chamar todo loop(): enquanto algo toca, o Peemo danca (mesma porta do
+    // MUSIC que o PC mandava) e mostra "musica - artista".
+    void dance(Personality& personality, unsigned long now) {
+        CydSpotifyInfo i = info();
+        if (i.playing && i.track[0]) {
+            char song[120];
+            snprintf(song, sizeof(song), "%s - %s", i.track, i.artist);
+            if (!_dancing || strcmp(song, _song) != 0) {
+                strlcpy(_song, song, sizeof(_song));
+                personality.onFaceCommand("MUSIC", now);
+                personality.onMessageCommand(song, now);
+                _dancing = true;
+            }
+        } else if (_dancing) {
+            personality.onFaceCommand("IDLE_MEDIA", now);
+            _dancing = false;
+        }
+    }
+
+    // Consulta o Spotify a cada 3 s na tela MUSICA e a cada 5 s fora dela.
     void setActive(bool on) { _active = on; }
     void command(Command c) { if (c != NONE) _command = c; }
 
@@ -60,6 +80,9 @@ private:
     CydSpotifyInfo _info;
     volatile bool _active = false;
     volatile Command _command = NONE;
+    bool _dancing = false;
+    char _song[120] = "";
+    int _failures = 0;
     String _clientId, _refresh, _access, _verifier, _state;
     unsigned long _accessUntil = 0, _nextPoll = 0;
     // Criados dentro da task: globais construidos antes do FreeRTOS tomam a
@@ -84,30 +107,27 @@ private:
             vTaskDelay(pdMS_TO_TICKS(30));
             if (WiFi.status() != WL_CONNECTED) {
                 if (_active) setError("Sem Wi-Fi");
+                stopped();
                 continue;
             }
             if (!serving) { startServer(); serving = true; }
             _server->handleClient();
 
             if (!_active) {
-                if (wasActive) { _apiClient->stop(); wasActive = false; }  // libera a RAM do TLS
+                wasActive = false;
                 _command = NONE;
-                continue;
-            }
-            if (!wasActive) {
+            } else if (!wasActive) {
                 wasActive = true;
                 _nextPoll = 0;
                 portENTER_CRITICAL(&_mux);
-                _info.loaded = false;
                 _info.error[0] = '\0';
-                strlcpy(_info.ip, "", sizeof(_info.ip));
                 portEXIT_CRITICAL(&_mux);
             }
             String ip = WiFi.localIP().toString();
             portENTER_CRITICAL(&_mux);
             strlcpy(_info.ip, ip.c_str(), sizeof(_info.ip));
             portEXIT_CRITICAL(&_mux);
-            if (!_refresh.length()) continue;
+            if (!_refresh.length()) { stopped(); continue; }
 
             Command c = _command;
             if (c != NONE) {
@@ -115,7 +135,7 @@ private:
                 execute(c);
                 _nextPoll = millis() + 700;  // o Spotify demora um pouco a refletir
             } else if ((long)(millis() - _nextPoll) >= 0) {
-                _nextPoll = millis() + 3000;
+                _nextPoll = millis() + (_active ? 3000 : 5000);
                 poll();
             }
         }
@@ -139,7 +159,8 @@ private:
         if (code == 401) _access = "";
         if (code == 429) _nextPoll = millis() + 30000;
         if (code < 0) _apiClient->stop();
-        Serial.printf("SPOTIFY %s %s -> %d heap=%u\n", method, path.c_str(), code, (unsigned)ESP.getFreeHeap());
+        if ((code != 200 && code != 204) || strcmp(method, "GET") != 0)
+            Serial.printf("SPOTIFY %s %s -> %d heap=%u\n", method, path.c_str(), code, (unsigned)ESP.getFreeHeap());
         return code;
     }
 
@@ -155,7 +176,12 @@ private:
             portEXIT_CRITICAL(&_mux);
             return;
         }
-        if (code != 200) { setHttpError(code); return; }
+        if (code != 200) {
+            setHttpError(code);
+            if (++_failures >= 3) stopped();
+            return;
+        }
+        _failures = 0;
 
         CydSpotifyInfo next = info();
         next.loaded = next.active = true;
@@ -212,6 +238,12 @@ private:
             }
         }
         if (code < 200 || code >= 300) setHttpError(code);
+    }
+
+    void stopped() {
+        portENTER_CRITICAL(&_mux);
+        _info.playing = false;
+        portEXIT_CRITICAL(&_mux);
     }
 
     void setHttpError(int code) {

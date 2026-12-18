@@ -77,6 +77,8 @@ private:
 #else
     Adafruit_ST7735 _tft;
 #endif
-    GFXcanvas16 _canvas;
+    // Criado no begin(): como membro, os 40 KB seriam alocados pelo construtor
+    // global, antes do FreeRTOS, e a placa nao iniciava (assert no timer task).
+    GFXcanvas16* _canvas = nullptr;
     bool _scanlinesEnabled = true;
 };

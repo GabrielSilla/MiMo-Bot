@@ -35,10 +35,11 @@ constexpr unsigned long SCANLINE_ROLL_INTERVAL_MS = 90;
 } // namespace
 
 ST7735PhysicalDisplay::ST7735PhysicalDisplay(uint8_t csPin, uint8_t dcPin, uint8_t rstPin)
-    : _tft(csPin, dcPin, rstPin), _canvas(LOGICAL_WIDTH, LOGICAL_HEIGHT) {
+    : _tft(csPin, dcPin, rstPin) {
 }
 
 void ST7735PhysicalDisplay::begin() {
+    if (!_canvas) _canvas = new GFXcanvas16(LOGICAL_WIDTH, LOGICAL_HEIGHT);
 #if BROBOT_CYD
     _tft.begin();
     return;
@@ -57,23 +58,23 @@ void ST7735PhysicalDisplay::begin() {
 }
 
 void ST7735PhysicalDisplay::clear(uint8_t r, uint8_t g, uint8_t b) {
-    _canvas.fillScreen(_tft.color565(r, g, b));
+    _canvas->fillScreen(_tft.color565(r, g, b));
 }
 
 void ST7735PhysicalDisplay::drawPixel(int x, int y, uint8_t r, uint8_t g, uint8_t b) {
-    _canvas.drawPixel(x, y, _tft.color565(r, g, b));
+    _canvas->drawPixel(x, y, _tft.color565(r, g, b));
 }
 
 void ST7735PhysicalDisplay::drawRect(int x, int y, int w, int h, uint8_t r, uint8_t g, uint8_t b) {
-    _canvas.drawRect(x, y, w, h, _tft.color565(r, g, b));
+    _canvas->drawRect(x, y, w, h, _tft.color565(r, g, b));
 }
 
 void ST7735PhysicalDisplay::fillRect(int x, int y, int w, int h, uint8_t r, uint8_t g, uint8_t b) {
-    _canvas.fillRect(x, y, w, h, _tft.color565(r, g, b));
+    _canvas->fillRect(x, y, w, h, _tft.color565(r, g, b));
 }
 
 void ST7735PhysicalDisplay::drawRoundedRect(int x, int y, int w, int h, int radius, uint8_t r, uint8_t g, uint8_t b) {
-    _canvas.drawRoundRect(x, y, w, h, radius, _tft.color565(r, g, b));
+    _canvas->drawRoundRect(x, y, w, h, radius, _tft.color565(r, g, b));
 }
 
 namespace {
@@ -152,10 +153,10 @@ char stripLatinAccent(uint8_t codepoint) {
 }  // namespace
 
 void ST7735PhysicalDisplay::drawText(const char* text, int x, int y, uint8_t r, uint8_t g, uint8_t b, TextFont font) {
-    _canvas.setTextColor(_tft.color565(r, g, b));
-    _canvas.setTextWrap(false);
+    _canvas->setTextColor(_tft.color565(r, g, b));
+    _canvas->setTextWrap(false);
 
-    // Drawn one character at a time (rather than one _canvas.print(text)
+    // Drawn one character at a time (rather than one _canvas->print(text)
     // call) so a run can freely mix AUREBESH-covered, accented-Latin, and
     // plain characters, switching Adafruit_GFX's active font per glyph.
     // Advances by a flat 6px regardless of which font drew it or how many
@@ -176,13 +177,13 @@ void ST7735PhysicalDisplay::drawText(const char* text, int x, int y, uint8_t r, 
                 // Same baseline-vs-top-left cursor adjustment Aurebesh
                 // already needs (see below) — LatinAccentGFXFont uses the
                 // identical yOffset=-7 convention.
-                _canvas.setFont(&LatinAccentGFXFont);
-                _canvas.setCursor(penX, y + 7);
-                _canvas.write(codepoint);
+                _canvas->setFont(&LatinAccentGFXFont);
+                _canvas->setCursor(penX, y + 7);
+                _canvas->write(codepoint);
             } else if (char base = stripLatinAccent(codepoint)) {
-                _canvas.setFont(nullptr);
-                _canvas.setCursor(penX, y);
-                _canvas.write((uint8_t)base);
+                _canvas->setFont(nullptr);
+                _canvas->setCursor(penX, y);
+                _canvas->write((uint8_t)base);
             }
             // Anything else (ñ, ü, ...): silently draw nothing rather than
             // the two wrong classic-font glyphs this whole function exists
@@ -195,24 +196,24 @@ void ST7735PhysicalDisplay::drawText(const char* text, int x, int y, uint8_t r, 
             // yOffset=-7) so the glyph's top still lands on the caller's own
             // top-left `y`, keeping it level with any LATIN characters
             // drawn right before/after it in the same message.
-            _canvas.setFont(&AurebeshGFXFont);
-            _canvas.setCursor(penX, y + 7);
-            _canvas.write((uint8_t)toupper(codepoint));
+            _canvas->setFont(&AurebeshGFXFont);
+            _canvas->setCursor(penX, y + 7);
+            _canvas->write((uint8_t)toupper(codepoint));
         } else {
-            _canvas.setFont(nullptr);
-            _canvas.setCursor(penX, y);
-            _canvas.write(codepoint);
+            _canvas->setFont(nullptr);
+            _canvas->setCursor(penX, y);
+            _canvas->write(codepoint);
         }
         penX += 6;
     }
-    _canvas.setFont(nullptr);  // leave the canvas in its normal default-font state for every other drawText caller
+    _canvas->setFont(nullptr);  // leave the canvas in its normal default-font state for every other drawText caller
 }
 
 void ST7735PhysicalDisplay::writeStreamRow(int row, const uint16_t pixelsRGB565[LOGICAL_WIDTH]) {
     if (row < 0 || row >= LOGICAL_HEIGHT) {
         return;
     }
-    uint16_t* buffer = _canvas.getBuffer();
+    uint16_t* buffer = _canvas->getBuffer();
     memcpy(buffer + row * LOGICAL_WIDTH, pixelsRGB565, LOGICAL_WIDTH * sizeof(uint16_t));
 }
 
@@ -229,10 +230,10 @@ void ST7735PhysicalDisplay::present() {
     // Diagnostico (build-cyd.ps1 -Debug): moldura vermelha nos limites do
     // canvas logico 160x128 + diagonal verde, para ver o que e recorte da
     // escala e o que e o proprio desenho do rosto.
-    _canvas.drawRect(0, 0, LOGICAL_WIDTH, LOGICAL_HEIGHT, 0xF800);
-    _canvas.drawLine(0, 0, LOGICAL_WIDTH - 1, LOGICAL_HEIGHT - 1, 0x07E0);
+    _canvas->drawRect(0, 0, LOGICAL_WIDTH, LOGICAL_HEIGHT, 0xF800);
+    _canvas->drawLine(0, 0, LOGICAL_WIDTH - 1, LOGICAL_HEIGHT - 1, 0x07E0);
 #endif
-    const uint16_t* buffer = _canvas.getBuffer();
+    const uint16_t* buffer = _canvas->getBuffer();
     unsigned long nowMs = millis();
     int scanRollOffset = (int)((nowMs / SCANLINE_ROLL_INTERVAL_MS) % SCANLINE_PERIOD_ROWS);
 
