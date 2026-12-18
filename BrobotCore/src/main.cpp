@@ -186,7 +186,13 @@ void setup() {
             lastFrameAt = now;
             FaceState portalState;
             portalState.expression = Expression::FINISHED;
-            portalState.message = "Acesse a rede Peemo-Setup. http://192.168.4.1 para configurar";
+            #if BROBOT_CYD
+            portalState.message = "Rede Peemo-Setup, abra 192.168.4.1 (toque: sair)";
+            static unsigned long portalSince = millis();
+            if (millis() - portalSince > 3000 && display.cydTouched()) ESP.restart();
+#else
+portalState.message = "Acesse a rede Peemo-Setup. http://192.168.4.1 para configurar";
+#endif
             portalState.nowMs = now;
             display.clear(0, 0, 0);
             Face::render(display, portalState);
@@ -338,6 +344,12 @@ void loop() {
     cydExtras.update(personality, now, cydActive && !menuConsumed, cydActive && !menuConsumed && cydTouchNow);
     cydExtras.updateGames(pongGame, rpgBattle, now, display.cydTouched(), display.cydTouchX());
     cydStandalone.update(personality, now, pcConnected, cydActive && !cydExtras.menuOpen());
+    switch (cydExtras.takeNetAction()) {
+        case CydExtras::NET_TEST: cydStandalone.requestSpeedTest(); break;
+        case CydExtras::NET_PORTAL: WifiSetup::requestPortal(); break;
+        case CydExtras::NET_TOGGLE: CydStandalone::toggleWifi(); break;
+        default: break;
+    }
 #endif
 
     // Fired exactly once, the instant a round/battle ends by the Core's own
@@ -434,7 +446,7 @@ void loop() {
             rpgBattle.render(display, now);
 #if BROBOT_CYD
         } else if (cydExtras.menuOpen()) {
-            cydExtras.renderMenu(display, deviceSettings, cydStandalone.info());
+            cydExtras.renderMenu(display, deviceSettings, cydStandalone.info(), personality.currentState().classicColor);
 #endif
         } else if (streamActive) {
             // No-op: rows were already pushed straight into the canvas by
@@ -470,7 +482,7 @@ void loop() {
 #else
             renderPersonalityFrame(now);
 #if BROBOT_CYD
-            cydExtras.renderMenuIcon(display);
+            cydExtras.renderMenuIcon(display, personality.currentState().classicColor);
 #endif
 #endif
         }

@@ -315,3 +315,6 @@ class Face {
 public:
     static void render(IDisplay& display, const FaceState& state);
 };
+
+// Cor primaria de um CLASSICCOLOR (mesma do tema DEFAULT), para o menu da CYD.
+void cydThemeColor(ClassicColor color, uint8_t& r, uint8_t& g, uint8_t& b);

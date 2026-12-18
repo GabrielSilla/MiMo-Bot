@@ -43,6 +43,10 @@ void turnOff();
 // turnOff(), for when USB goes away and WiFi has to come back.
 void beginReconnect();
 
+// Grava um pedido e reinicia: o proximo boot abre o portal direto (trocar de
+// rede). As redes ja salvas sao mantidas.
+void requestPortal();
+
 }
 
 #endif

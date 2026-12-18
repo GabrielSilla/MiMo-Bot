@@ -85,7 +85,7 @@ private:
     }
 
 public:
-    // Menu de configuracao na tela. Abre com um toque no icone no topo, ao
+    // Menu de configuracao na tela. Abre com um toque no icone na base, ao
     // centro (renderMenuIcon). Paginas:
     // principal -> Tema / Cor / Brilho / Filtro CRT / Jogos. Cada escolha usa a
     // mesma porta do comando equivalente do PC (THEME, CLASSICCOLOR, BRIGHTNESS,
@@ -101,19 +101,29 @@ public:
         if (!allowed) { _menuOpen = false; return false; }
 
         if (!_menuOpen) {
-            if (touchedNow && sx >= 115 && sx <= 205 && sy <= 48) {  // area do icone, com folga
+            if (touchedNow && sx >= 100 && sx <= 220 && sy >= 196) {  // area do icone, com folga
                 if (edge) { _menuOpen = true; _menuPage = PAGE_MAIN; _menuOpenedAt = now; _menuLastActivity = now; }
                 return true;  // dedo no icone: nao conta como "Hihi!"
             }
             return false;
         }
 
-        if (now - _menuLastActivity > MENU_IDLE_MS) { _menuOpen = false; return true; }
+        if (now - _menuLastActivity > (_menuPage == PAGE_NET ? 60000UL : MENU_IDLE_MS)) { _menuOpen = false; return true; }
         if (edge && now - _menuOpenedAt > 400) {
             _menuLastActivity = now;
-            if (_menuPage == PAGE_NET) { _menuPage = PAGE_MAIN; return true; }  // qualquer toque volta
             // pixel da tela -> canvas logico 160x128 (inverso do present())
             int lx = (sx - 10) * 8 / 15, ly = sy * 8 / 15;
+            if (_menuPage == PAGE_NET) {
+                if (ly < NET_BTN_Y - 4) return true;
+                for (int i = 0; i < 4; i++) {
+                    if (lx < netButtonX(i) || lx >= netButtonX(i) + NET_BTN_W) continue;
+                    if (i == 0) _netAction = NET_TEST;
+                    else if (i == 1) _netAction = NET_PORTAL;
+                    else if (i == 2) _netAction = NET_TOGGLE;
+                    else _menuPage = PAGE_MAIN;
+                }
+                return true;
+            }
             int count = pageCount(_menuPage);
             for (int i = 0; i < count; i++) {
                 int x, y, w, h;
@@ -132,25 +142,33 @@ public:
 
     bool menuOpen() const { return _menuOpen; }
 
-    // Botao de menu (tres riscos) no topo, entre o clima e o relogio. Fundo
-    // proprio para aparecer em qualquer tema.
-    void renderMenuIcon(IDisplay& display) const {
-        display.fillRect(70, 0, 20, 13, 0, 0, 0);
-        display.drawRoundedRect(70, 0, 20, 13, 3, 0, 200, 255);
-        for (int i = 0; i < 3; i++) display.fillRect(74, 3 + i * 3, 12, 1, 255, 255, 255);
+    // Pedido feito na pagina REDE, para o main.cpp executar (uma vez).
+    enum NetAction { NET_NONE, NET_TEST, NET_PORTAL, NET_TOGGLE };
+    NetAction takeNetAction() { NetAction a = _netAction; _netAction = NET_NONE; return a; }
+
+    // Botao de menu (tres riscos) na base, ao centro. A caixa de mensagem sobe na
+    // CYD (ver Face.cpp) para ele nao tapar o texto. Segue a cor do menu COR.
+    void renderMenuIcon(IDisplay& display, ClassicColor color) const {
+        uint8_t r, g, b;
+        cydThemeColor(color, r, g, b);
+        display.fillRect(63, 115, 34, 13, 0, 0, 0);
+        display.drawRoundedRect(63, 115, 34, 13, 3, r, g, b);
+        for (int i = 0; i < 3; i++) display.fillRect(70, 117 + i * 3, 20, 2, r, g, b);
     }
 
-    void renderMenu(IDisplay& display, const DeviceSettings& settings, const CydNetInfo& net) const {
-        if (_menuPage == PAGE_NET) { renderNetwork(display, net); return; }
-        static const char* TITLES[] = {"CONFIGURAR", "TEMA", "COR (TEMA DEFAULT)", "BRILHO %", "JOGOS", "REDE"};
-        display.drawText(TITLES[_menuPage], 6, 3, 255, 255, 255);
+    void renderMenu(IDisplay& display, const DeviceSettings& settings, const CydNetInfo& net, ClassicColor color) const {
+        uint8_t ar, ag, ab;  // cor de destaque escolhida
+        cydThemeColor(color, ar, ag, ab);
+        if (_menuPage == PAGE_NET) { renderNetwork(display, net, ar, ag, ab); return; }
+        static const char* TITLES[] = {"MENU", "TEMA", "COR (TEMA DEFAULT)", "BRILHO %", "JOGOS", "REDE"};
+        display.drawText(TITLES[_menuPage], 6, 3, ar, ag, ab);
         int count = pageCount(_menuPage);
         for (int i = 0; i < count; i++) {
             int x, y, w, h;
             tileRect(count, i, x, y, w, h);
             bool back = (i == count - 1);
-            uint8_t r = back ? 120 : 0, g = back ? 120 : 200, b = back ? 120 : 255;
-            if (_menuPage == PAGE_COLOR && !back) tileColor(i, r, g, b);  // botao na propria cor
+            uint8_t r = back ? 120 : ar, g = back ? 120 : ag, b = back ? 120 : ab;
+            if (_menuPage == PAGE_COLOR && !back) cydThemeColor(static_cast<ClassicColor>(i), r, g, b);  // botao na propria cor
             display.drawRoundedRect(x, y, w, h, 4, r, g, b);
             display.drawRoundedRect(x + 1, y + 1, w - 2, h - 2, 3, r, g, b);
             // Rotulo em 1 ou 2 linhas ('\n'), centrado no botao.
@@ -203,22 +221,43 @@ private:
     unsigned long _menuOpenedAt = 0;
     unsigned long _menuLastActivity = 0;
 
-    static void renderNetwork(IDisplay& d, const CydNetInfo& net) {
+    static const int NET_BTN_W = 37;
+    static const int NET_BTN_Y = 90;
+    static int netButtonX(int i) { return 3 + i * 39; }
+    NetAction _netAction = NET_NONE;
+
+    static void renderNetwork(IDisplay& d, const CydNetInfo& net, uint8_t r, uint8_t g, uint8_t b) {
         char line[27];
-        int y = 4;
-        auto put = [&]() { d.drawText(line, 4, y, 255, 255, 255); y += 14; };
-        snprintf(line, sizeof(line), "Rede: %s", WiFi.SSID().c_str()); put();
-        int rssi = WiFi.RSSI();
-        snprintf(line, sizeof(line), "Sinal: %d dBm %s", rssi, rssi > -60 ? "(bom)" : rssi > -75 ? "(medio)" : "(fraco)"); put();
-        snprintf(line, sizeof(line), "IP: %s", WiFi.localIP().toString().c_str()); put();
-        if (net.internetMs >= 0) snprintf(line, sizeof(line), "Internet: ok, %d ms", (int)net.internetMs);
-        else snprintf(line, sizeof(line), "Internet: %s", net.internetMs == -1 ? "sem conexao" : "testando...");
-        put();
-        if (net.devices >= 0) snprintf(line, sizeof(line), "Aparelhos na rede: %d", (int)net.devices);
-        else snprintf(line, sizeof(line), "Aparelhos: procurando...");
-        put();
-        snprintf(line, sizeof(line), "Cidade: %s", net.located ? net.city : "..."); put();
-        d.drawText("Toque para voltar", 4, 112, 160, 160, 160);
+        int y = 3;
+        auto put = [&]() { d.drawText(line, 3, y, 255, 255, 255); y += 11; };
+        bool on = CydStandalone::wifiOn();
+        bool connected = on && WiFi.status() == WL_CONNECTED;
+        if (connected) {
+            snprintf(line, sizeof(line), "Rede: %s", WiFi.SSID().c_str()); put();
+            int rssi = WiFi.RSSI();
+            snprintf(line, sizeof(line), "Sinal: %d dBm %s", rssi, rssi > -60 ? "(bom)" : rssi > -75 ? "(medio)" : "(fraco)"); put();
+            snprintf(line, sizeof(line), "IP: %s", WiFi.localIP().toString().c_str()); put();
+            snprintf(line, sizeof(line), "Roteador: %s", WiFi.gatewayIP().toString().c_str()); put();
+            if (net.internetMs >= 0) snprintf(line, sizeof(line), "Internet: ok, %d ms", (int)net.internetMs);
+            else snprintf(line, sizeof(line), "Internet: %s", net.internetMs == -1 ? "sem conexao" : "testando...");
+            put();
+            if (net.devices >= 0) snprintf(line, sizeof(line), "Aparelhos na rede: %d", (int)net.devices);
+            else snprintf(line, sizeof(line), "Aparelhos: procurando...");
+            put();
+            int k = net.speedKbps;
+            if (k >= 0) snprintf(line, sizeof(line), "Download: %d.%d Mbps", k / 1000, (k % 1000) / 100);
+            else snprintf(line, sizeof(line), "Download: %s", k == -3 ? "medindo..." : k == -1 ? "falhou" : "--");
+            put();
+        } else {
+            snprintf(line, sizeof(line), on ? "Conectando..." : "Wi-Fi desligado"); put();
+        }
+        const char* labels[4] = {"TESTAR", "TROCAR", on ? "DESLIG" : "LIGAR", "VOLTAR"};
+        for (int i = 0; i < 4; i++) {
+            bool back = (i == 3);
+            uint8_t cr = back ? 120 : r, cg = back ? 120 : g, cb = back ? 120 : b;
+            d.drawRoundedRect(netButtonX(i), NET_BTN_Y, NET_BTN_W, 34, 4, cr, cg, cb);
+            d.drawText(labels[i], netButtonX(i) + (NET_BTN_W - (int)strlen(labels[i]) * 6 + 1) / 2, NET_BTN_Y + 14, 255, 255, 255);
+        }
     }
 
     // Botoes da pagina, contando o VOLTAR/FECHAR no fim.
@@ -261,11 +300,6 @@ private:
         }
     }
 
-    static void tileColor(int i, uint8_t& r, uint8_t& g, uint8_t& b) {
-        static const uint8_t C[6][3] = {{0, 200, 255}, {60, 230, 90}, {255, 176, 0}, {255, 60, 60}, {255, 110, 180}, {255, 255, 255}};
-        r = C[i][0]; g = C[i][1]; b = C[i][2];
-    }
-
     void select(int i, Personality& personality, DeviceSettings& settings, PongGame& pong, RpgBattle& rpg, unsigned long now) {
         switch (_menuPage) {
             case PAGE_MAIN:
@@ -275,6 +309,7 @@ private:
                     _menuOpen = false;
                 } else {
                     _menuPage = (i == 0) ? PAGE_THEME : (i == 1) ? PAGE_COLOR : (i == 2) ? PAGE_BRIGHT : (i == 4) ? PAGE_GAMES : PAGE_NET;
+                    if (_menuPage == PAGE_NET) _netAction = NET_TEST;  // mede ao abrir
                 }
                 return;
             case PAGE_THEME: personality.onThemeCommand(MENU_THEMES[i], now); CydStandalone::save("theme", MENU_THEMES[i]); break;

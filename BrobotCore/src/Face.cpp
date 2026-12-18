@@ -372,7 +372,11 @@ constexpr unsigned long AUREBESH_HOLD_MS = 650;
 // rect (sized for the full 3-line window, not just however much text is
 // currently showing) with the text inset inside it.
 constexpr int MESSAGE_BOX_MARGIN_X = 4;
+#if BROBOT_CYD
+constexpr int MESSAGE_BOX_MARGIN_BOTTOM = 11;  // espaco para o botao de menu
+#else
 constexpr int MESSAGE_BOX_MARGIN_BOTTOM = 4;
+#endif
 constexpr int MESSAGE_BOX_PADDING_Y = 4;
 constexpr int MESSAGE_BOX_HEIGHT = MESSAGE_VISIBLE_LINES * MESSAGE_LINE_HEIGHT + 2 * MESSAGE_BOX_PADDING_Y;
 constexpr int MESSAGE_MARGIN_X = MESSAGE_BOX_MARGIN_X + 4; // text inset from the box's edge
@@ -4973,8 +4977,8 @@ void drawCatOverlay(IDisplay& d, const FaceState& state) {
 
     // Bigodes: tres de cada lado.
     for (int i = -1; i <= 1; i++) {
-        catLine(d, cx - 15, 75 + i * 3, cx - 45, 75 + i * 8, r, g, b);
-        catLine(d, cx + 15, 75 + i * 3, cx + 45, 75 + i * 8, r, g, b);
+        catLine(d, cx - 15, 74 + i * 3, cx - 45, 74 + i * 6, r, g, b);
+        catLine(d, cx + 15, 74 + i * 3, cx + 45, 74 + i * 6, r, g, b);
     }
 }
 
@@ -5593,4 +5597,8 @@ void Face::render(IDisplay& rawDisplay, const FaceState& state) {
             drawPeemo84Content(display, state);
         }
     }
+}
+
+void cydThemeColor(ClassicColor color, uint8_t& r, uint8_t& g, uint8_t& b) {
+    classicColorRGB(color, r, g, b);
 }

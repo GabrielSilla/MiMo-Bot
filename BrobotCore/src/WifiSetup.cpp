@@ -226,7 +226,22 @@ void runConfigPortal(const std::function<void()>& onPortalTick, const std::funct
 
 namespace WifiSetup {
 
+void requestPortal() {
+    Preferences prefs;
+    prefs.begin("cydui", false);
+    prefs.putBool("portal", true);
+    prefs.end();
+    ESP.restart();
+}
+
 Result connectOrStartPortal(const std::function<void()>& onPortalTick, const std::function<bool()>& shouldAbort) {
+    Preferences flags;
+    flags.begin("cydui", false);
+    bool forced = flags.getBool("portal", false);
+    if (forced) flags.remove("portal");  // vale so uma vez
+    flags.end();
+    if (forced) runConfigPortal(onPortalTick, shouldAbort);
+
     int saved = tryConnectSavedNetworks(shouldAbort);
     if (saved > 0) {
         return Result::CONNECTED;

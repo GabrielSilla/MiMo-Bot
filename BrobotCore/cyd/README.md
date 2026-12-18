@@ -56,7 +56,7 @@ driver CH340 para a porta COM.
   mínimo 3%). Padrão 100 a cada boot; não é gravado. Testado: degraus visíveis, sem tremor.
 - **Sem LDR**: GPIO 34 (e 35/36/39/32) não variam com luz nesta placa, então não há
   brilho automático.
-- **Menu na tela** (`CydExtras.h`): toque no ícone de menu no topo, ao centro. Grade de botões: Tema, Cor,
+- **Menu na tela** (`CydExtras.h`): toque no ícone de menu na base, ao centro. Segue a cor escolhida em COR. Grade de botões: Tema, Cor,
   Brilho, Filtro CRT, Jogos (Pong/RPG) e Rede. Funciona sem PC; fecha após 15 s.
 - **Ordem dos bytes das cores**: o `pushImage` da LovyanGFX com `uint16_t*` assume bytes
   invertidos. `CydPanel::pushRow` converte para `lgfx::rgb565_t*`; sem isso todas as cores
@@ -66,3 +66,5 @@ driver CH340 para a porta COM.
 - **Modo independente** (`CydStandalone.h`): cidade fixa Assis-SP (constantes em `CydStandalone.h`), clima e fuso
   (open-meteo.com), hora por NTP, página REDE no menu, pausa a cada 60 min, frases a cada
   12 min (silêncio 23h–7h) e ajustes do menu salvos na NVS. A tela não apaga sem PC.
+- **Página REDE**: TESTAR (4 downloads paralelos de speed.cloudflare.com por até 7 s), TROCAR (reinicia no portal
+  Peemo-Setup; toque cancela), DESLIG/LIGAR o Wi-Fi (não é salvo) e VOLTAR.

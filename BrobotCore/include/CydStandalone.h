@@ -26,11 +26,28 @@ struct CydNetInfo {
     volatile int weatherCode = 0;
     volatile int internetMs = -2;  // -2 = ainda nao mediu, -1 = sem conexao
     volatile int devices = -1;     // -1 = ainda procurando
+    volatile int speedKbps = -2;   // -2 = nao medida, -1 = falhou, -3 = medindo
 };
 
 class CydStandalone {
 public:
     const CydNetInfo& info() const { return _info; }
+
+    void requestSpeedTest() { if (_info.speedKbps != -3) { _info.speedKbps = -3; _speedWanted = true; } }
+
+    // Liga/desliga o radio (nao e salvo: ao reiniciar ele volta ligado).
+    static bool wifiOn() { return WiFi.getMode() != WIFI_OFF; }
+    static void toggleWifi() {
+        if (wifiOn()) {
+            WiFi.disconnect(true);
+            WiFi.mode(WIFI_OFF);
+        } else {
+            WiFi.mode(WIFI_STA);
+            WiFi.setSleep(false);
+            WiFi.setAutoReconnect(true);
+            WiFi.begin();  // ultima rede usada
+        }
+    }
 
     // Cidade do clima (coordenadas do geocoding do open-meteo).
     static constexpr const char* CITY = "Assis-SP";
@@ -108,6 +125,7 @@ private:
     static const unsigned long THOUGHT_SHOW_MS = 10000;
 
     CydNetInfo _info;
+    volatile bool _speedWanted = false;
     unsigned long _lastSyncAt = 0;
     unsigned long _lastBreakAt = 0;
     unsigned long _lastThoughtAt = 0;
@@ -197,12 +215,56 @@ private:
         return found;
     }
 
+    // Velocidade de download em kbit/s; -1 se falhar. A janela TCP do ESP32 e
+    // pequena (~5,7 KB), entao uma conexao so passa quase todo o tempo esperando
+    // o servidor: baixa por varias ao mesmo tempo durante 6 s.
+    static int measureSpeed() {
+        static const int CONNS = 4;
+        static uint8_t buf[1460];
+        WiFiClient clients[CONNS];
+        int open = 0;
+        for (int i = 0; i < CONNS; i++) {
+            if (!clients[i].connect("speed.cloudflare.com", 80, 4000)) continue;
+            clients[i].print("GET /__down?bytes=5000000 HTTP/1.1\r\nHost: speed.cloudflare.com\r\nConnection: close\r\n\r\n");
+            open++;
+        }
+        size_t total = 0;
+        unsigned long begin = millis(), first = 0, last = 0;
+        while (open > 0 && millis() - begin < 7000) {
+            bool got = false;
+            for (int i = 0; i < CONNS; i++) {
+                if (!clients[i].available()) continue;
+                int n = clients[i].read(buf, sizeof(buf));
+                if (n <= 0) continue;
+                // Recusa do servidor (ex.: 429) nao conta como download.
+                if (n > 12 && !memcmp(buf, "HTTP/1.1 ", 9) && memcmp(buf + 9, "200", 3)) {
+                    clients[i].stop();
+                    open--;
+                    continue;
+                }
+                last = millis();
+                if (!first) first = last;  // o relogio comeca no 1o byte
+                total += n;
+                got = true;
+            }
+            if (!got) vTaskDelay(1);
+        }
+        for (int i = 0; i < CONNS; i++) clients[i].stop();
+        unsigned long ms = last - first;
+        return (total < 10000 || ms == 0) ? -1 : (int)((uint64_t)total * 8 / ms);
+    }
+
     static void taskEntry(void* self) { static_cast<CydStandalone*>(self)->netLoop(); }
 
     void netLoop() {
         unsigned long nextWeather = 0, nextPing = 0, nextScan = 15000;
         for (;;) {
             vTaskDelay(pdMS_TO_TICKS(1000));
+            if (_speedWanted) {
+                _speedWanted = false;
+                _info.speedKbps = WiFi.status() == WL_CONNECTED ? measureSpeed() : -1;
+                Serial.printf("NET velocidade=%d kbps\n", (int)_info.speedKbps);
+            }
             if (WiFi.status() != WL_CONNECTED) { _info.internetMs = -1; continue; }
             unsigned long now = millis();
             if (now >= nextWeather) {
