@@ -68,3 +68,5 @@ driver CH340 para a porta COM.
   12 min (silêncio 23h–7h) e ajustes do menu salvos na NVS. A tela não apaga sem PC.
 - **Página REDE**: TESTAR (4 downloads paralelos de speed.cloudflare.com por até 7 s), TROCAR (reinicia no portal
   Peemo-Setup; toque cancela), DESLIG/LIGAR o Wi-Fi (não é salvo) e VOLTAR.
+- **MUSICA (Spotify)**: controle pela Web API, sem PC. Exige Premium e um app em developer.spotify.com
+  com retorno `http://127.0.0.1:8888/callback`. Login em `http://<IP da placa>` (PKCE; expira em ~6 meses).

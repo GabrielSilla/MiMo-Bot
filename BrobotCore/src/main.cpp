@@ -112,7 +112,8 @@ Personality personality;
 #if BROBOT_CYD
 #include "CydExtras.h"
 CydExtras cydExtras;  // LED RGB + toque da CYD (ver CydExtras.h)
-CydStandalone cydStandalone;  // hora, clima, rede e lembretes sem PC
+CydStandalone cydStandalone;
+CydSpotify cydSpotify;  // hora, clima, rede e lembretes sem PC
 #endif
 DeviceSettings deviceSettings;
 PongGame pongGame;
@@ -235,6 +236,7 @@ portalState.message = "Acesse a rede Peemo-Setup. http://192.168.4.1 para config
     personality.begin(millis());
 #if BROBOT_CYD
     cydStandalone.begin(personality, deviceSettings, millis());
+    cydSpotify.begin();
 #endif
 }
 
@@ -344,6 +346,8 @@ void loop() {
     cydExtras.update(personality, now, cydActive && !menuConsumed, cydActive && !menuConsumed && cydTouchNow);
     cydExtras.updateGames(pongGame, rpgBattle, now, display.cydTouched(), display.cydTouchX());
     cydStandalone.update(personality, now, pcConnected, cydActive && !cydExtras.menuOpen());
+    cydSpotify.setActive(cydExtras.musicOpen());
+    cydSpotify.command(cydExtras.takeMusicAction());
     switch (cydExtras.takeNetAction()) {
         case CydExtras::NET_TEST: cydStandalone.requestSpeedTest(); break;
         case CydExtras::NET_PORTAL: WifiSetup::requestPortal(); break;
@@ -446,7 +450,7 @@ void loop() {
             rpgBattle.render(display, now);
 #if BROBOT_CYD
         } else if (cydExtras.menuOpen()) {
-            cydExtras.renderMenu(display, deviceSettings, cydStandalone.info(), personality.currentState().classicColor);
+            cydExtras.renderMenu(display, deviceSettings, cydStandalone.info(), cydSpotify.info(), personality.currentState().classicColor);
 #endif
         } else if (streamActive) {
             // No-op: rows were already pushed straight into the canvas by

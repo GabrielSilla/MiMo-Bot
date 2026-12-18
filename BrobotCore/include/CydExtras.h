@@ -15,6 +15,7 @@
 #include "IDisplay.h"
 #include "DeviceSettings.h"
 #include "CydStandalone.h"
+#include "CydSpotify.h"
 #include "PongGame.h"
 #include "RpgBattle.h"
 
@@ -108,7 +109,7 @@ public:
             return false;
         }
 
-        if (now - _menuLastActivity > (_menuPage == PAGE_NET ? 60000UL : MENU_IDLE_MS)) { _menuOpen = false; return true; }
+        if (now - _menuLastActivity > (_menuPage == PAGE_MUSIC ? 300000UL : _menuPage == PAGE_NET ? 60000UL : MENU_IDLE_MS)) { _menuOpen = false; return true; }
         if (edge && now - _menuOpenedAt > 400) {
             _menuLastActivity = now;
             // pixel da tela -> canvas logico 160x128 (inverso do present())
@@ -121,6 +122,16 @@ public:
                     else if (i == 1) _netAction = NET_PORTAL;
                     else if (i == 2) _netAction = NET_TOGGLE;
                     else _menuPage = PAGE_MAIN;
+                }
+                return true;
+            }
+            if (_menuPage == PAGE_MUSIC) {
+                for (int i = 0; i < 6; i++) {
+                    int x, y;
+                    musicRect(i, x, y);
+                    if (lx < x || lx >= x + MUSIC_W || ly < y || ly >= y + MUSIC_H) continue;
+                    if (i == 5) _menuPage = PAGE_MAIN;
+                    else _musicAction = static_cast<CydSpotify::Command>(CydSpotify::PREVIOUS + i);
                 }
                 return true;
             }
@@ -141,6 +152,12 @@ public:
     }
 
     bool menuOpen() const { return _menuOpen; }
+    bool musicOpen() const { return _menuOpen && _menuPage == PAGE_MUSIC; }
+    CydSpotify::Command takeMusicAction() {
+        CydSpotify::Command c = _musicAction;
+        _musicAction = CydSpotify::NONE;
+        return c;
+    }
 
     // Pedido feito na pagina REDE, para o main.cpp executar (uma vez).
     enum NetAction { NET_NONE, NET_TEST, NET_PORTAL, NET_TOGGLE };
@@ -156,10 +173,12 @@ public:
         for (int i = 0; i < 3; i++) display.fillRect(70, 117 + i * 3, 20, 2, r, g, b);
     }
 
-    void renderMenu(IDisplay& display, const DeviceSettings& settings, const CydNetInfo& net, ClassicColor color) const {
+    void renderMenu(IDisplay& display, const DeviceSettings& settings, const CydNetInfo& net, const CydSpotifyInfo& music,
+                    ClassicColor color) const {
         uint8_t ar, ag, ab;  // cor de destaque escolhida
         cydThemeColor(color, ar, ag, ab);
         if (_menuPage == PAGE_NET) { renderNetwork(display, net, ar, ag, ab); return; }
+        if (_menuPage == PAGE_MUSIC) { renderMusic(display, music, ar, ag, ab); return; }
         static const char* TITLES[] = {"MENU", "TEMA", "COR (TEMA DEFAULT)", "BRILHO %", "JOGOS", "REDE"};
         display.drawText(TITLES[_menuPage], 6, 3, ar, ag, ab);
         int count = pageCount(_menuPage);
@@ -210,7 +229,7 @@ public:
     }
 
 private:
-    enum MenuPage { PAGE_MAIN = 0, PAGE_THEME, PAGE_COLOR, PAGE_BRIGHT, PAGE_GAMES, PAGE_NET };
+    enum MenuPage { PAGE_MAIN = 0, PAGE_THEME, PAGE_COLOR, PAGE_BRIGHT, PAGE_GAMES, PAGE_NET, PAGE_MUSIC };
     static const unsigned long MENU_IDLE_MS = 15000;
     static constexpr const char* MENU_THEMES[8] = {"DEFAULT", "GATINHO", "MATRIX", "P2M2", "PEEMO84", "GAMEBOY", "TAMAGOTCHI", "XP"};
     static constexpr const char* MENU_COLORS[6] = {"BLUE", "GREEN", "AMBER", "RED", "PINK", "WHITE"};
@@ -220,6 +239,53 @@ private:
     MenuPage _menuPage = PAGE_MAIN;
     unsigned long _menuOpenedAt = 0;
     unsigned long _menuLastActivity = 0;
+
+    static const int MUSIC_W = 50, MUSIC_H = 27;
+    CydSpotify::Command _musicAction = CydSpotify::NONE;
+    // Botoes: |<<  TOCAR  >>|  /  VOL-  VOL+  VOLTAR
+    static void musicRect(int i, int& x, int& y) {
+        x = 2 + (i % 3) * 53;
+        y = i < 3 ? 63 : 94;
+    }
+
+    static void renderMusic(IDisplay& d, const CydSpotifyInfo& m, uint8_t r, uint8_t g, uint8_t b) {
+        char line[27];
+        auto put = [&](const char* s, int y, uint8_t cr, uint8_t cg, uint8_t cb) {
+            char cut[27];
+            strlcpy(cut, s, sizeof(cut));
+            d.drawText(cut, 3, y, cr, cg, cb);
+        };
+        put("MUSICA", 3, r, g, b);
+        if (!m.linked) {
+            put("Spotify nao conectado.", 16, 255, 255, 255);
+            put("Abra no navegador:", 28, 255, 255, 255);
+            if (m.ip[0]) snprintf(line, sizeof(line), "http://%s", m.ip);
+            else snprintf(line, sizeof(line), "(sem Wi-Fi)");
+            put(line, 40, r, g, b);
+        } else if (!m.loaded) {
+            put("Carregando...", 16, 255, 255, 255);
+        } else if (!m.active) {
+            put("Nada tocando.", 16, 255, 255, 255);
+            put("De o play no Spotify.", 28, 255, 255, 255);
+        } else {
+            // nome da musica em ate duas linhas
+            put(m.track, 15, 255, 255, 255);
+            if (strlen(m.track) > 26) put(m.track + 26, 24, 255, 255, 255);
+            put(m.artist, 34, r, g, b);
+            if (m.volume >= 0) snprintf(line, sizeof(line), "%.17s  %d%%", m.device, m.volume);
+            else snprintf(line, sizeof(line), "%.26s", m.device);
+            put(line, 44, 150, 150, 150);
+        }
+        if (m.error[0]) put(m.error, 54, 255, 90, 90);
+        const char* labels[6] = {"|<<", m.playing ? "PAUSA" : "TOCAR", ">>|", "VOL -", "VOL +", "VOLTAR"};
+        for (int i = m.linked ? 0 : 5; i < 6; i++) {
+            int x, y;
+            musicRect(i, x, y);
+            bool back = (i == 5);
+            d.drawRoundedRect(x, y, MUSIC_W, MUSIC_H, 4, back ? 120 : r, back ? 120 : g, back ? 120 : b);
+            d.drawText(labels[i], x + (MUSIC_W - (int)strlen(labels[i]) * 6 + 1) / 2, y + 10, 255, 255, 255);
+        }
+    }
 
     static const int NET_BTN_W = 37;
     static const int NET_BTN_Y = 90;
@@ -263,7 +329,7 @@ private:
     // Botoes da pagina, contando o VOLTAR/FECHAR no fim.
     static int pageCount(MenuPage p) {
         switch (p) {
-            case PAGE_MAIN: return 7;    // Tema, Cor, Brilho, CRT, Jogos, Rede, Fechar
+            case PAGE_MAIN: return 8;    // Tema, Cor, Brilho, CRT, Jogos, Rede, Musica, Fechar
             case PAGE_THEME: return 9;   // 8 temas + Voltar
             case PAGE_COLOR: return 7;   // 6 cores + Voltar
             case PAGE_BRIGHT: return 6;  // 5 niveis + Voltar
@@ -287,7 +353,7 @@ private:
         if (i == pageCount(p) - 1) { snprintf(out, n, p == PAGE_MAIN ? "FECHAR" : "VOLTAR"); return; }
         switch (p) {
             case PAGE_MAIN: {
-                static const char* L[] = {"TEMA", "COR", "BRILHO", "", "JOGOS", "REDE"};
+                static const char* L[] = {"TEMA", "COR", "BRILHO", "", "JOGOS", "REDE", "MUSICA"};
                 if (i == 3) snprintf(out, n, "CRT\n%s", settings.scanlinesEnabled() ? "SIM" : "NAO");
                 else snprintf(out, n, "%s", L[i]);
                 break;
@@ -308,6 +374,7 @@ private:
                     CydStandalone::save("crt", settings.scanlinesEnabled() ? "ON" : "OFF");
                     _menuOpen = false;
                 } else {
+                    if (i == 6) { _menuPage = PAGE_MUSIC; return; }
                     _menuPage = (i == 0) ? PAGE_THEME : (i == 1) ? PAGE_COLOR : (i == 2) ? PAGE_BRIGHT : (i == 4) ? PAGE_GAMES : PAGE_NET;
                     if (_menuPage == PAGE_NET) _netAction = NET_TEST;  // mede ao abrir
                 }
