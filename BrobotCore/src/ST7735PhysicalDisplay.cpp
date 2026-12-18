@@ -39,6 +39,10 @@ ST7735PhysicalDisplay::ST7735PhysicalDisplay(uint8_t csPin, uint8_t dcPin, uint8
 }
 
 void ST7735PhysicalDisplay::begin() {
+#if BROBOT_CYD
+    _tft.begin();
+    return;
+#else
     // Board-default hardware SPI pins aren't reliable across ESP32-C3 clone
     // boards (the SuperMini's don't match some board profiles' assumed
     // defaults), so SCK/MOSI are pinned explicitly rather than left to
@@ -49,6 +53,7 @@ void ST7735PhysicalDisplay::begin() {
     _tft.setSPISpeed(TFT_SPI_HZ);
     _tft.setRotation(1); // landscape: matches LOGICAL_WIDTH/HEIGHT (160x128) in Config.h
     _tft.fillScreen(ST77XX_BLACK);
+#endif
 }
 
 void ST7735PhysicalDisplay::clear(uint8_t r, uint8_t g, uint8_t b) {
@@ -220,14 +225,63 @@ void ST7735PhysicalDisplay::present() {
     // The CRT post-FX (fringing/tint/scanline) rides along in this same
     // per-row pass rather than a separate walk over the buffer, since every
     // row already gets touched here anyway.
+#if CYD_DEBUG_BORDER
+    // Diagnostico (build-cyd.ps1 -Debug): moldura vermelha nos limites do
+    // canvas logico 160x128 + diagonal verde, para ver o que e recorte da
+    // escala e o que e o proprio desenho do rosto.
+    _canvas.drawRect(0, 0, LOGICAL_WIDTH, LOGICAL_HEIGHT, 0xF800);
+    _canvas.drawLine(0, 0, LOGICAL_WIDTH - 1, LOGICAL_HEIGHT - 1, 0x07E0);
+#endif
     const uint16_t* buffer = _canvas.getBuffer();
     unsigned long nowMs = millis();
     int scanRollOffset = (int)((nowMs / SCANLINE_ROLL_INTERVAL_MS) % SCANLINE_PERIOD_ROWS);
 
     uint16_t outRow[LOGICAL_WIDTH];
 
+#if BROBOT_CYD
+    // CYD: the 160x128 logical frame is scaled by CYD_SCALE_NUM/CYD_SCALE_DEN
+    // (15/8 = 1.875x -> 300x240, same aspect ratio, centered with 10px bars
+    // left/right) using nearest-neighbor. Column lookups are computed once;
+    // each logical row is pushed to every panel row that maps back to it
+    // (1 or 2 rows), so the SPI cost is the panel's 300x240, not more.
+    constexpr int CYD_SCALE_NUM = 15;
+    constexpr int CYD_SCALE_DEN = 8;
+    constexpr int CYD_OUT_W = LOGICAL_WIDTH * CYD_SCALE_NUM / CYD_SCALE_DEN;   // 300
+    constexpr int CYD_OUT_H = LOGICAL_HEIGHT * CYD_SCALE_NUM / CYD_SCALE_DEN;  // 240
+    constexpr int CYD_OFFSET_X = (CydPanel::WIDTH - CYD_OUT_W) / 2;
+    constexpr int CYD_OFFSET_Y = (CydPanel::HEIGHT - CYD_OUT_H) / 2;
+    static uint16_t colMap[CYD_OUT_W];
+    static bool colMapReady = false;
+    if (!colMapReady) {
+        for (int x = 0; x < CYD_OUT_W; x++) {
+            colMap[x] = (uint16_t)(x * CYD_SCALE_DEN / CYD_SCALE_NUM);
+        }
+        colMapReady = true;
+    }
+    uint16_t scaledRow[CYD_OUT_W];
+    _tft.startWrite();
+#else
     _tft.startWrite();
     _tft.setAddrWindow(0, 0, LOGICAL_WIDTH, LOGICAL_HEIGHT);
+#endif
+
+    // Sends one finished logical row to the panel: as-is on the ST7735, or
+    // scaled up on the CYD (see above).
+    auto emitRow = [&](int row, const uint16_t* pixels) {
+#if BROBOT_CYD
+        for (int x = 0; x < CYD_OUT_W; x++) {
+            scaledRow[x] = pixels[colMap[x]];
+        }
+        int firstY = (row * CYD_SCALE_NUM + CYD_SCALE_DEN - 1) / CYD_SCALE_DEN;
+        int lastY = ((row + 1) * CYD_SCALE_NUM + CYD_SCALE_DEN - 1) / CYD_SCALE_DEN - 1;
+        for (int y = firstY; y <= lastY; y++) {
+            _tft.pushRow(CYD_OFFSET_X, CYD_OFFSET_Y + y, CYD_OUT_W, scaledRow);
+        }
+#else
+        _tft.writePixels(const_cast<uint16_t*>(pixels), LOGICAL_WIDTH);
+#endif
+    };
+
     for (int row = 0; row < LOGICAL_HEIGHT; row++) {
         const uint16_t* srcRow = buffer + row * LOGICAL_WIDTH;
 
@@ -235,7 +289,7 @@ void ST7735PhysicalDisplay::present() {
         // per-pixel post-FX pass and push the row as-is — also the cheaper
         // path CPU-wise, not just the plain-looking one.
         if (!_scanlinesEnabled) {
-            _tft.writePixels(const_cast<uint16_t*>(srcRow), LOGICAL_WIDTH);
+            emitRow(row, srcRow);
             continue;
         }
 
@@ -266,7 +320,7 @@ void ST7735PhysicalDisplay::present() {
             outRow[col] = (uint16_t)((r5 << 11) | (g6 << 5) | b5);
         }
 
-        _tft.writePixels(outRow, LOGICAL_WIDTH);
+        emitRow(row, outRow);
     }
     _tft.endWrite();
 }

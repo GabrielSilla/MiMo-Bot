@@ -1,0 +1,225 @@
+#pragma once
+
+// CYD sem PC: a propria placa busca hora (NTP), cidade fixa (Assis-SP),
+// clima e fuso (open-meteo.com), mede a rede e faz os lembretes que o Brobot.Sender
+// fazia. Tudo entra na Personality pelas mesmas portas dos comandos do PC.
+// A parte de rede roda numa task separada para nao travar a animacao.
+
+#include <Arduino.h>
+#include <HTTPClient.h>
+#include <Preferences.h>
+#include <WiFi.h>
+#include <time.h>
+#include "lwip/etharp.h"
+#include "lwip/netif.h"
+#include "lwip/tcpip.h"
+#include "DeviceSettings.h"
+#include "Personality.h"
+
+// Escrito pela task de rede, lido pelo loop (campos simples; o nome da cidade
+// so e lido depois de `located`).
+struct CydNetInfo {
+    volatile bool located = false;
+    char city[32] = "";
+    volatile bool hasWeather = false;
+    volatile int tempC = 0;
+    volatile int weatherCode = 0;
+    volatile int internetMs = -2;  // -2 = ainda nao mediu, -1 = sem conexao
+    volatile int devices = -1;     // -1 = ainda procurando
+};
+
+class CydStandalone {
+public:
+    const CydNetInfo& info() const { return _info; }
+
+    // Cidade do clima (coordenadas do geocoding do open-meteo).
+    static constexpr const char* CITY = "Assis-SP";
+    static constexpr float CITY_LAT = -22.6617f;
+    static constexpr float CITY_LON = -50.4122f;
+
+    // Depois de personality.begin(): recupera o que foi escolhido no menu e
+    // inicia a task de rede.
+    void begin(Personality& personality, DeviceSettings& settings, unsigned long now) {
+        Preferences prefs;
+        prefs.begin("cydui", true);
+        String theme = prefs.getString("theme", "");
+        String color = prefs.getString("color", "");
+        String bright = prefs.getString("bright", "");
+        String crt = prefs.getString("crt", "");
+        prefs.end();
+        if (theme.length()) personality.onThemeCommand(theme.c_str(), now);
+        if (color.length()) personality.onClassicColorCommand(color.c_str());
+        if (bright.length()) settings.onBrightnessCommand(bright.c_str());
+        if (crt.length()) settings.onScanlinesCommand(crt.c_str());
+        _lastBreakAt = _lastThoughtAt = now;
+        strlcpy(_info.city, CITY, sizeof(_info.city));
+        _info.located = true;
+        configTime(-3 * 3600, 0, "pool.ntp.org", "time.google.com");  // Brasilia; o clima confirma o fuso
+        xTaskCreatePinnedToCore(taskEntry, "cydnet", 8192, this, 1, nullptr, 0);
+    }
+
+    static void save(const char* key, const char* value) {
+        Preferences prefs;
+        prefs.begin("cydui", false);
+        prefs.putString(key, value);
+        prefs.end();
+    }
+
+    // Todo loop(). Com PC conectado quem manda hora/clima/frases e o Sender.
+    void update(Personality& personality, unsigned long now, bool pcConnected, bool idle) {
+        if (pcConnected) { _lastSyncAt = 0; return; }
+        if (_lastSyncAt == 0 || now - _lastSyncAt >= 2000) {
+            _lastSyncAt = now | 1;
+            struct tm t;
+            bool hasTime = _info.located && getLocalTime(&t, 0);
+            if (hasTime) {
+                char buf[8];
+                snprintf(buf, sizeof(buf), "%02d:%02d", t.tm_hour, t.tm_min);
+                personality.onTimeCommand(buf, now);
+            }
+            if (_info.hasWeather) {
+                char buf[16];
+                snprintf(buf, sizeof(buf), "%d %s", (int)_info.tempC, condition(_info.weatherCode));
+                personality.onWeatherCommand(buf, now);
+            }
+            _night = hasTime && (t.tm_hour >= 23 || t.tm_hour < 7);
+        }
+        if (_messageAt != 0 && now - _messageAt >= THOUGHT_SHOW_MS) {
+            _messageAt = 0;
+            personality.onMessageCommand("", now);
+        }
+        if (!idle || _night) return;
+        if (now - _lastBreakAt >= BREAK_EVERY_MS) {
+            _lastBreakAt = _lastThoughtAt = now;
+            personality.onNotifyCommand("HAPPY Hora de uma pausa! Levante e beba agua.", now);
+        } else if (now - _lastThoughtAt >= THOUGHT_EVERY_MS) {
+            _lastThoughtAt = _messageAt = now;
+            static const char* const PHRASES[] = {
+                "Ja bebeu agua hoje?", "Estou de olho em voce.", "Um passo de cada vez.",
+                "Alonga esse pescoco!", "Bip bop. Tudo certo.", "Voce esta indo bem.",
+                "Pisca os olhos um pouco.", "Gosto da sua companhia."};
+            personality.onMessageCommand(PHRASES[random(sizeof(PHRASES) / sizeof(PHRASES[0]))], now);
+        }
+    }
+
+private:
+    static const unsigned long BREAK_EVERY_MS = 60UL * 60 * 1000;
+    static const unsigned long THOUGHT_EVERY_MS = 12UL * 60 * 1000;
+    static const unsigned long THOUGHT_SHOW_MS = 10000;
+
+    CydNetInfo _info;
+    unsigned long _lastSyncAt = 0;
+    unsigned long _lastBreakAt = 0;
+    unsigned long _lastThoughtAt = 0;
+    unsigned long _messageAt = 0;
+    bool _night = false;
+
+    // Codigo WMO (open-meteo) -> condicoes do comando WEATHER.
+    static const char* condition(int code) {
+        if (code <= 1) return "CLEAR";
+        if (code <= 3) return "CLOUDY";
+        if (code <= 48) return "FOG";
+        if (code >= 95) return "STORM";
+        if ((code >= 71 && code <= 77) || code == 85 || code == 86) return "SNOW";
+        return "RAIN";
+    }
+
+    static bool httpGet(const String& url, String& body) {
+        HTTPClient http;
+        http.setConnectTimeout(5000);
+        http.setTimeout(5000);
+        if (!http.begin(url)) return false;
+        int status = http.GET();
+        bool ok = status == 200;
+        if (!ok) Serial.printf("NET http %d (%s), sinal %d dBm\n", status, HTTPClient::errorToString(status).c_str(), (int)WiFi.RSSI());
+        if (ok) body = http.getString();
+        http.end();
+        return ok;
+    }
+
+    // Numero depois de "chave": a partir de `from` (JSON pequeno e conhecido).
+    static bool jsonNumber(const String& body, const char* key, float& out, int from = 0) {
+        String k = String("\"") + key + "\":";
+        int i = body.indexOf(k, from);
+        if (i < 0) return false;
+        out = body.substring(i + k.length()).toFloat();
+        return true;
+    }
+
+    bool fetchWeather() {
+        String body;
+        String url = "http://api.open-meteo.com/v1/forecast?latitude=" + String(CITY_LAT, 4) +
+                     "&longitude=" + String(CITY_LON, 4) + "&current=temperature_2m,weather_code&timezone=auto";
+        if (!httpGet(url, body)) return false;
+        int cur = body.indexOf("\"current\":");  // antes disso vem "current_units"
+        float temp, code;
+        if (cur < 0 || !jsonNumber(body, "temperature_2m", temp, cur) || !jsonNumber(body, "weather_code", code, cur)) return false;
+        float offset;
+        if (jsonNumber(body, "utc_offset_seconds", offset)) configTime((long)offset, 0, "pool.ntp.org", "time.google.com");
+        _info.tempC = (int)lroundf(temp);
+        _info.weatherCode = (int)code;
+        _info.hasWeather = true;
+        return true;
+    }
+
+    static int internetLatency() {
+        WiFiClient c;
+        unsigned long t0 = millis();
+        if (!c.connect(IPAddress(1, 1, 1, 1), 443, 2000)) return -1;
+        int ms = (int)(millis() - t0);
+        c.stop();
+        return ms;
+    }
+
+    // Conta quem responde ARP na /24 local, em lotes (a tabela ARP e pequena).
+    static int countDevices() {
+        IPAddress me = WiFi.localIP();
+        int found = 0;
+        for (int start = 1; start <= 254; start += 6) {
+            if (WiFi.status() != WL_CONNECTED || netif_default == nullptr) return -1;
+            ip4_addr_t ip;
+            LOCK_TCPIP_CORE();
+            for (int h = start; h < start + 6 && h <= 254; h++) {
+                IP4_ADDR(&ip, me[0], me[1], me[2], h);
+                if (h != me[3]) etharp_request(netif_default, &ip);
+            }
+            UNLOCK_TCPIP_CORE();
+            vTaskDelay(pdMS_TO_TICKS(400));
+            LOCK_TCPIP_CORE();
+            for (int h = start; h < start + 6 && h <= 254; h++) {
+                IP4_ADDR(&ip, me[0], me[1], me[2], h);
+                struct eth_addr* mac = nullptr;
+                const ip4_addr_t* addr = nullptr;
+                if (h != me[3] && etharp_find_addr(netif_default, &ip, &mac, &addr) >= 0) found++;
+            }
+            UNLOCK_TCPIP_CORE();
+        }
+        return found;
+    }
+
+    static void taskEntry(void* self) { static_cast<CydStandalone*>(self)->netLoop(); }
+
+    void netLoop() {
+        unsigned long nextWeather = 0, nextPing = 0, nextScan = 15000;
+        for (;;) {
+            vTaskDelay(pdMS_TO_TICKS(1000));
+            if (WiFi.status() != WL_CONNECTED) { _info.internetMs = -1; continue; }
+            unsigned long now = millis();
+            if (now >= nextWeather) {
+                bool ok = fetchWeather();
+                nextWeather = now + (ok ? 15UL * 60 * 1000 : 20000UL);
+                if (ok) Serial.printf("NET clima=%dC codigo=%d internet=%dms\n", (int)_info.tempC, (int)_info.weatherCode, (int)_info.internetMs);
+                else Serial.println("NET clima falhou");
+            }
+            if (now >= nextPing) {
+                _info.internetMs = internetLatency();
+                nextPing = now + 30000;
+            }
+            if (now >= nextScan) {
+                _info.devices = countDevices();
+                Serial.printf("NET aparelhos=%d internet=%dms\n", (int)_info.devices, (int)_info.internetMs);
+                nextScan = millis() + 5UL * 60 * 1000;
+            }
+        }
+    }
+};

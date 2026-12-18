@@ -109,6 +109,11 @@ bool everConnected = false;
 #endif
 
 Personality personality;
+#if BROBOT_CYD
+#include "CydExtras.h"
+CydExtras cydExtras;  // LED RGB + toque da CYD (ver CydExtras.h)
+CydStandalone cydStandalone;  // hora, clima, rede e lembretes sem PC
+#endif
 DeviceSettings deviceSettings;
 PongGame pongGame;
 RpgBattle rpgBattle;
@@ -163,6 +168,9 @@ void setup() {
 #endif
 
     buzzer.begin();
+#if BROBOT_CYD
+    cydExtras.begin();
+#endif
 
 #if defined(ESP32)
     WifiSetup::Result wifiResult = WifiSetup::connectOrStartPortal([&]() {
@@ -219,6 +227,9 @@ void setup() {
     // (the multi-second IP screen above, or the portal, would otherwise eat
     // the whole animation window before anyone ever saw it).
     personality.begin(millis());
+#if BROBOT_CYD
+    cydStandalone.begin(personality, deviceSettings, millis());
+#endif
 }
 
 void loop() {
@@ -318,6 +329,16 @@ void loop() {
         personality.update(now);
     }
     buzzer.update(now);
+#if BROBOT_CYD
+    // LED espelha a expressao; toque faz o Peemo reagir. So com PC conectado
+    // e fora de Pong/RPG/STREAM (que tomam a tela inteira).
+    bool cydActive = !pongGame.isActive() && !rpgBattle.isActive() && !streamMode.isActive();
+    bool cydTouchNow = display.cydTouched();
+    bool menuConsumed = cydExtras.updateMenu(personality, deviceSettings, pongGame, rpgBattle, now, cydActive, cydTouchNow, display.cydTouchX(), display.cydTouchY());
+    cydExtras.update(personality, now, cydActive && !menuConsumed, cydActive && !menuConsumed && cydTouchNow);
+    cydExtras.updateGames(pongGame, rpgBattle, now, display.cydTouched(), display.cydTouchX());
+    cydStandalone.update(personality, now, pcConnected, cydActive && !cydExtras.menuOpen());
+#endif
 
     // Fired exactly once, the instant a round/battle ends by the Core's own
     // decision — tells whichever PC app is connected to stop listening to
@@ -368,6 +389,15 @@ void loop() {
     // concrete ST7735PhysicalDisplay type (setScanlinesEnabled isn't part
     // of IDisplay — see its own comment).
     display.setScanlinesEnabled(deviceSettings.scanlinesEnabled());
+#if BROBOT_CYD
+    {
+        static int appliedBrightness = -1;
+        if (deviceSettings.brightness() != appliedBrightness) {
+            appliedBrightness = deviceSettings.brightness();
+            display.cydSetBrightness(appliedBrightness);
+        }
+    }
+#endif
 #endif
 
     // While a FRAME payload is still arriving, StreamMode's canvas rows are
@@ -402,12 +432,16 @@ void loop() {
             pongGame.render(display);
         } else if (rpgBattle.isActive()) {
             rpgBattle.render(display, now);
+#if BROBOT_CYD
+        } else if (cydExtras.menuOpen()) {
+            cydExtras.renderMenu(display, deviceSettings, cydStandalone.info());
+#endif
         } else if (streamActive) {
             // No-op: rows were already pushed straight into the canvas by
             // the drain loop above, independent of this render tick —
             // present() below just flushes whatever's accumulated there.
         } else {
-#if defined(ESP32)
+#if defined(ESP32) && !BROBOT_CYD  // a CYD funciona sozinha: tela ligada com ou sem PC
             if (!pcConnected && !everConnected) {
                 // Still waiting for the very first connection since boot —
                 // show the persistent IP message instead of Personality's own

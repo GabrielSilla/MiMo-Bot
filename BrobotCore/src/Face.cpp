@@ -4925,7 +4925,69 @@ void drawNotificationScreen(IDisplay& display, const FaceState& state) {
 
 } // namespace
 
+namespace {
+
+// Linha de 1 px (IDisplay nao tem drawLine).
+void catLine(IDisplay& d, int x0, int y0, int x1, int y1, uint8_t r, uint8_t g, uint8_t b) {
+    int dx = x1 > x0 ? x1 - x0 : x0 - x1, dy = y1 > y0 ? y1 - y0 : y0 - y1;
+    int steps = dx > dy ? dx : dy;
+    for (int i = 0; i <= steps; i++) {
+        d.drawPixel(x0 + (x1 - x0) * i / (steps ? steps : 1), y0 + (y1 - y0) * i / (steps ? steps : 1), r, g, b);
+    }
+}
+
+// Tema GATINHO: o rosto CLASSIC com orelhas, focinho e bigodes por cima. Fica
+// entre os olhos (y 24..66) e a caixa de mensagem (y >= 89), e abaixo dos selos
+// de clima/hora nos cantos.
+void drawCatOverlay(IDisplay& d, const FaceState& state) {
+    switch (state.expression) {
+        // Telas que mudam a posicao dos olhos ou ocupam o quadro inteiro.
+        case Expression::COFFEE: case Expression::WEATHER: case Expression::REPORT:
+        case Expression::EMAIL: case Expression::BYE: case Expression::SPACE:
+        case Expression::SATELLITE: case Expression::ACHIEVEMENT:
+            return;
+        default: break;
+    }
+    uint8_t r, g, b;
+    classicColorRGB(state.classicColor, r, g, b);
+    if (state.expression == Expression::SLEEPING) { r /= 3; g /= 3; b /= 3; }
+
+    // Orelhas: triangulo de fora (cor do tema) e miolo rosa.
+    for (int side = 0; side < 2; side++) {
+        int cx = side == 0 ? 49 : 111;
+        for (int i = 0; i < 17; i++) {
+            int half = i * 11 / 16;
+            d.fillRect(cx - half, 4 + i, 2 * half + 1, 1, r, g, b);
+            if (i >= 7) d.fillRect(cx - (half - 4), 4 + i, 2 * (half - 4) + 1, 1, 255, 120, 160);
+        }
+    }
+
+    // Focinho e boca acompanham o olhar.
+    int cx = 80 + state.lookOffsetX / 2;
+    for (int i = 0; i < 5; i++) d.fillRect(cx - (4 - i), 70 + i, 2 * (4 - i) + 1, 1, 255, 120, 160);
+    catLine(d, cx, 75, cx, 78, r, g, b);
+    catLine(d, cx, 78, cx - 4, 81, r, g, b);
+    catLine(d, cx - 4, 81, cx - 8, 78, r, g, b);
+    catLine(d, cx, 78, cx + 4, 81, r, g, b);
+    catLine(d, cx + 4, 81, cx + 8, 78, r, g, b);
+
+    // Bigodes: tres de cada lado.
+    for (int i = -1; i <= 1; i++) {
+        catLine(d, cx - 15, 75 + i * 3, cx - 45, 75 + i * 8, r, g, b);
+        catLine(d, cx + 15, 75 + i * 3, cx + 45, 75 + i * 8, r, g, b);
+    }
+}
+
+}  // namespace
+
 void Face::render(IDisplay& rawDisplay, const FaceState& state) {
+    if (state.theme == Theme::CAT) {
+        FaceState base = state;
+        base.theme = Theme::CLASSIC;
+        render(rawDisplay, base);
+        if (!state.isNotification) drawCatOverlay(rawDisplay, state);
+        return;
+    }
     // Everything below draws through `display`, composed from whichever of
     // these two decorators actually apply — recolor first (innermost), so a
     // simultaneous SLEEPING dims the theme's own green rather than dimming

@@ -11,6 +11,14 @@ constexpr int LOGICAL_HEIGHT = 128;
 #define VSCREEN 1
 #endif
 
+// 1 = build for the ESP32 CYD ("Cheap Yellow Display", ESP32-2432S028R): a
+// classic ESP32 with a 320x240 ILI9341 (see CydPanel.h) instead of the
+// ESP32-C3 + ST7735. The logical 160x128 canvas is unchanged; present()
+// scales it up. Set with -DBROBOT_CYD=1 (see ../cyd/build-cyd.ps1).
+#ifndef BROBOT_CYD
+#define BROBOT_CYD 0
+#endif
+
 // Pin wiring for a physical ST7735S. Only used when VSCREEN == 0.
 // Chosen for the ESP32-C3 SuperMini specifically: GPIO2/8/9 are strapping
 // pins (sampled at boot — an external circuit holding one low can prevent
@@ -26,7 +34,12 @@ constexpr uint8_t TFT_MOSI_PIN = 6;
 // Passive piezo buzzer (Buzzer.h), driven via tone()/noTone() — the one
 // remaining pin from the same GPIO0/1/3/4/6/10 safe set above that isn't
 // already claimed by the display.
+#if BROBOT_CYD
+// CYD: the onboard speaker amp is fed from GPIO26.
+constexpr uint8_t BUZZER_PIN = 26;
+#else
 constexpr uint8_t BUZZER_PIN = 0;
+#endif
 
 constexpr unsigned long SERIAL_BAUD_RATE = 115200;
 

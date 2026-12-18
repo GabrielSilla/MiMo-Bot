@@ -219,6 +219,8 @@ void Protocol::dispatch(Stream& serial, char* line, unsigned long now) {
         _deviceSettings.onSoundCommand(args);
     } else if (commandLength == 9 && strncmp(line, "SCANLINES", 9) == 0) {
         _deviceSettings.onScanlinesCommand(args);
+    } else if (commandLength == 10 && strncmp(line, "BRIGHTNESS", 10) == 0) {
+        _deviceSettings.onBrightnessCommand(args);
     } else if (commandLength == 6 && strncmp(line, "NOTIFY", 6) == 0) {
         _personality.onNotifyCommand(args, now);
     } else if (commandLength == 11 && strncmp(line, "ACHIEVEMENT", 11) == 0) {

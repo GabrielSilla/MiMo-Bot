@@ -1,0 +1,68 @@
+# Brobot Core na ESP32 CYD
+
+Port do firmware (originalmente ESP32-C3 SuperMini + ST7735 160x128) para a
+**ESP32 CYD** (ESP32-2432S028 com 2 USB, painel ST7789 240x320 usado em paisagem 320x240). Nada do código de
+personalidade/rosto mudou: o canvas lógico continua 160x128 e só a saída
+para o painel é diferente.
+
+## O que mudou (tudo atrás de `BROBOT_CYD`)
+
+| Arquivo | Mudança |
+|---|---|
+| `include/CydPanel.h` (novo) | Painel ST7789 via **LovyanGFX** (SPI2: SCLK14 MOSI13 MISO12 DC2 CS15, backlight 21+27, rotação 1 = paisagem, invert desligado; validado na placa com 2 USB). |
+| `include/ST7735PhysicalDisplay.h` / `src/ST7735PhysicalDisplay.cpp` | Com `BROBOT_CYD`, `_tft` vira `CydPanel` e `present()` escala o canvas 160x128 por 15/8 (= 300x240, mesma proporção, centralizado). Texto/fontes/efeito CRT inalterados. |
+| `include/Config.h` | Macro `BROBOT_CYD`; `BUZZER_PIN` = 26 (amplificador do alto-falante da CYD). |
+| `src/UsbLink.cpp` | O caminho USB nativo do ESP32-C3 fica desligado; a CYD usa `Serial` (UART via CH340). |
+| `cyd/build-cyd.ps1` (novo) | Build/upload com `arduino-cli`, sem PlatformIO. |
+
+## Compilar e enviar
+
+```powershell
+.\cyd\build-cyd.ps1                # só compila
+.\cyd\build-cyd.ps1 -Porta COM4    # compila e envia
+```
+
+Precisa de: Arduino IDE/arduino-cli, core `esp32:esp32`, bibliotecas
+`Adafruit GFX Library` e `LovyanGFX` (o script instala as que faltarem) e o
+driver CH340 para a porta COM.
+
+## Armadilhas já encontradas
+
+- **Não use TFT_eSPI**: tela branca com core ESP32 3.x/4.x. Por isso LovyanGFX.
+- **Não passe `build.extra_flags`**: ele contém o `-DESP32=ESP32` do core, e sem
+  isso `#if defined(ESP32)` (Adafruit BusIO, main.cpp, UsbLink) falha. Use
+  `compiler.cpp.extra_flags`, como o script faz.
+- A flash está em ~91%. Se faltar espaço, use um esquema de partição maior
+  (`--fqbn esp32:esp32:esp32:PartitionScheme=huge_app`).
+- Sem sensores/botões da CYD ainda: toque (XPT2046), LDR (GPIO34), LED RGB
+  (GPIO 4/16/17, ativo em LOW) e SD não foram ligados ao firmware.
+
+## Ajustes feitos depois de testar na placa
+
+- **Toque**: o XPT2046 desta CYD (2 USB) fica no SPI **compartilhado** com o display
+  (CLK14 MOSI13 MISO12, CS33) e o pino de interrupção (36) nunca cai. O driver
+  embutido da LovyanGFX não serve (reinicializa o SPI e a fórmula de pressão não
+  bate), então `include/CydTouch.h` mede a pressão `z1 + 4095 - z2`
+  (parado ~5, com dedo ~2000-2800). O Peemo só usa "houve toque", não a posição.
+- **LED RGB e toque** vivem em `include/CydExtras.h` (LED espelha a expressão; toque
+  faz o Peemo ficar feliz e dizer "Hihi!" por 3 s). Só ativos com um PC conectado.
+- **Filtro CRT desligado por padrão** (`DeviceSettings.h`): ampliado em 320x240 ele
+  cria franja colorida e piora a imagem. `SCANLINES ON` ainda liga.
+- **A tela apaga quando o cliente desconecta** (de propósito, ver `main.cpp`): para
+  testar a mão, mantenha a conexão TCP aberta; depois de regravar a placa, reinicie
+  o Brobot.Sender para ele reconectar.
+- **Sem alto-falante** nesta placa: o buzzer (GPIO 26) não foi testado.
+- **Brilho**: `BRIGHTNESS 0-100` (PWM 5 kHz nos backlights GPIO 21/27, curva quadrática,
+  mínimo 3%). Padrão 100 a cada boot; não é gravado. Testado: degraus visíveis, sem tremor.
+- **Sem LDR**: GPIO 34 (e 35/36/39/32) não variam com luz nesta placa, então não há
+  brilho automático.
+- **Menu na tela** (`CydExtras.h`): toque no canto superior direito. Opções: Tema, Cor,
+  Brilho, Filtro CRT e Jogos (Pong/RPG). Só com um cliente conectado; fecha após 15 s.
+- **Ordem dos bytes das cores**: o `pushImage` da LovyanGFX com `uint16_t*` assume bytes
+  invertidos. `CydPanel::pushRow` converte para `lgfx::rgb565_t*`; sem isso todas as cores
+  saem trocadas (o fundo cinza do tema P2M2 aparecia verde).
+- **Partição `huge_app`** (3 MB para o app, sem OTA) no `build-cyd.ps1`. O firmware não usa
+  OTA nem sistema de arquivos; o WiFi salvo (NVS) é preservado.
+- **Modo independente** (`CydStandalone.h`): cidade fixa Assis-SP (constantes em `CydStandalone.h`), clima e fuso
+  (open-meteo.com), hora por NTP, página REDE no menu, pausa a cada 60 min, frases a cada
+  12 min (silêncio 23h–7h) e ajustes do menu salvos na NVS. A tela não apaga sem PC.

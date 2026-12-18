@@ -4,7 +4,7 @@
 
 #include "Config.h"
 
-#if !VSCREEN
+#if !VSCREEN && !BROBOT_CYD
 #include "esp_intr_alloc.h"
 #include "hal/usb_serial_jtag_ll.h"
 #include "soc/periph_defs.h"
@@ -73,7 +73,7 @@ bool s_writeBlocked = false;
 #endif
 
 void UsbLink::begin(size_t rxBufferBytes) {
-#if !VSCREEN
+#if !VSCREEN && !BROBOT_CYD
     // Round the ring up to a power of two.
     size_t size = 1024;
     while (size < rxBufferBytes) {
@@ -107,7 +107,7 @@ void UsbLink::begin(size_t rxBufferBytes) {
 }
 
 int UsbLink::available() {
-#if !VSCREEN
+#if !VSCREEN && !BROBOT_CYD
     if (_native) {
         // Belt and braces for a missed interrupt (see begin()): if the FIFO
         // holds data, take it now instead of waiting for an interrupt that may
@@ -124,7 +124,7 @@ int UsbLink::available() {
 }
 
 int UsbLink::read() {
-#if !VSCREEN
+#if !VSCREEN && !BROBOT_CYD
     if (_native) {
         size_t tail = s_tail;
         if (tail == s_head) {
@@ -139,7 +139,7 @@ int UsbLink::read() {
 }
 
 int UsbLink::peek() {
-#if !VSCREEN
+#if !VSCREEN && !BROBOT_CYD
     if (_native) {
         size_t tail = s_tail;
         return tail == s_head ? -1 : s_ring[tail];
@@ -149,7 +149,7 @@ int UsbLink::peek() {
 }
 
 size_t UsbLink::write(const uint8_t* buffer, size_t size) {
-#if !VSCREEN
+#if !VSCREEN && !BROBOT_CYD
     if (_native) {
         if (s_writeBlocked && millis() < s_writeBlockedUntil) {
             return size; // dropped on purpose, see WRITE_BACKOFF_MS

@@ -546,6 +546,8 @@ void Personality::onThemeCommand(const char* name, unsigned long now) {
         _theme = Theme::GAMEBOY;
     } else if (strcmp(name, "TAMAGOTCHI") == 0) {
         _theme = Theme::TAMAGOTCHI;
+    } else if (strcmp(name, "GATINHO") == 0) {
+        _theme = Theme::CAT;
     } else if (strcmp(name, "XP") == 0) {
         _theme = Theme::XP;
     } else {

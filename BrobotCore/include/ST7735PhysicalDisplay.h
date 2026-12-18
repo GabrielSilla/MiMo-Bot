@@ -2,8 +2,17 @@
 
 #include "Config.h"
 #include "IDisplay.h"
+#include <SPI.h>   // Adafruit_BusIO (pulled in by Adafruit_GFX) needs SPI.h/Wire.h first on newer ESP32 cores
+#include <Wire.h>
 #include <Adafruit_GFX.h>
+#if BROBOT_CYD
+// ESP32 CYD: o painel físico é um ILI9341 320x240 (CydPanel.h); o canvas
+// lógico 160x128 e todo o código de texto/fonte continuam idênticos, e só o
+// present() muda (escala o canvas para a tela maior).
+#include "CydPanel.h"
+#else
 #include <Adafruit_ST7735.h>
+#endif
 
 // Drives a physical ST7735S over SPI via Adafruit's GFX/ST7735 libraries.
 // Used when VSCREEN == 0.
@@ -42,6 +51,14 @@ public:
     // the interface both displays mirror (see CLAUDE.md).
     void setScanlinesEnabled(bool enabled) { _scanlinesEnabled = enabled; }
 
+#if BROBOT_CYD
+    // Toque da CYD (ver CydPanel.h). Nao faz parte de IDisplay: so existe neste hardware.
+    bool cydTouched() { return _tft.touched(); }
+    int cydTouchX() { return _tft.touchX(); }
+    int cydTouchY() { return _tft.touchY(); }
+    void cydSetBrightness(int percent) { _tft.setBrightness(percent); }
+#endif
+
     // Writes one row of pre-converted RGB565 pixel data (host byte order,
     // same format color565() produces) directly into the canvas's backing
     // buffer, bypassing GFXcanvas16::drawPixel entirely — used only by
@@ -55,7 +72,11 @@ public:
     void writeStreamRow(int row, const uint16_t pixelsRGB565[LOGICAL_WIDTH]);
 
 private:
+#if BROBOT_CYD
+    CydPanel _tft;
+#else
     Adafruit_ST7735 _tft;
+#endif
     GFXcanvas16 _canvas;
     bool _scanlinesEnabled = true;
 };
