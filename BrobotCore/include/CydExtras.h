@@ -85,12 +85,12 @@ private:
     }
 
 public:
-    // Menu de configuracao na tela. Abre com um toque no canto superior
-    // direito (sx >= 260, sy <= 70, pixels da tela 320x240). Paginas:
+    // Menu de configuracao na tela. Abre com um toque no icone no topo, ao
+    // centro (renderMenuIcon). Paginas:
     // principal -> Tema / Cor / Brilho / Filtro CRT / Jogos. Cada escolha usa a
     // mesma porta do comando equivalente do PC (THEME, CLASSICCOLOR, BRIGHTNESS,
     // SCANLINES, PONG/RPG START), entao o Core segue decidindo tudo. Escolher
-    // fecha o menu; VOLTAR sobe uma pagina; 15 s sem toque fecha. Enquanto
+    // fecha o menu; os botoes formam uma grade; VOLTAR sobe uma pagina; 15 s sem toque fecha. Enquanto
     // aberto consome todo toque (o "Hihi!" nao dispara). `allowed` = PC
     // conectado e fora de minigame/STREAM. Retorna true se consumiu o toque.
     bool updateMenu(Personality& personality, DeviceSettings& settings, PongGame& pong, RpgBattle& rpg,
@@ -101,9 +101,9 @@ public:
         if (!allowed) { _menuOpen = false; return false; }
 
         if (!_menuOpen) {
-            if (touchedNow && sx >= 260 && sy <= 70) {
+            if (touchedNow && sx >= 115 && sx <= 205 && sy <= 48) {  // area do icone, com folga
                 if (edge) { _menuOpen = true; _menuPage = PAGE_MAIN; _menuOpenedAt = now; _menuLastActivity = now; }
-                return true;  // dedo no canto: nao conta como "Hihi!"
+                return true;  // dedo no icone: nao conta como "Hihi!"
             }
             return false;
         }
@@ -112,33 +112,19 @@ public:
         if (edge && now - _menuOpenedAt > 400) {
             _menuLastActivity = now;
             if (_menuPage == PAGE_NET) { _menuPage = PAGE_MAIN; return true; }  // qualquer toque volta
-            int ly = sy * 8 / 15;  // pixel da tela -> canvas logico 160x128
-            int row = (ly - MENU_FIRST_ROW_Y) / MENU_ROW_H;
-            int count = pageRows(_menuPage);
-            if (ly >= MENU_FIRST_ROW_Y && row >= 0 && row < count) {
-                bool isBack = (row == count - 1);
-                if (isBack) {
+            // pixel da tela -> canvas logico 160x128 (inverso do present())
+            int lx = (sx - 10) * 8 / 15, ly = sy * 8 / 15;
+            int count = pageCount(_menuPage);
+            for (int i = 0; i < count; i++) {
+                int x, y, w, h;
+                tileRect(count, i, x, y, w, h);
+                if (lx < x || lx >= x + w || ly < y || ly >= y + h) continue;
+                if (i == count - 1) {
                     if (_menuPage == PAGE_MAIN) _menuOpen = false; else _menuPage = PAGE_MAIN;
                 } else {
-                    switch (_menuPage) {
-                        case PAGE_MAIN:
-                            if (row == 3) {  // Filtro CRT: alterna direto
-                                settings.onScanlinesCommand(settings.scanlinesEnabled() ? "OFF" : "ON");
-                                CydStandalone::save("crt", settings.scanlinesEnabled() ? "ON" : "OFF");
-                                _menuOpen = false;
-                            } else {
-                                _menuPage = (row == 0) ? PAGE_THEME : (row == 1) ? PAGE_COLOR : (row == 2) ? PAGE_BRIGHT : (row == 4) ? PAGE_GAMES : PAGE_NET;
-                            }
-                            break;
-                        case PAGE_THEME: personality.onThemeCommand(MENU_THEMES[row], now); CydStandalone::save("theme", MENU_THEMES[row]); _menuOpen = false; break;
-                        case PAGE_COLOR: personality.onClassicColorCommand(MENU_COLORS[row]); CydStandalone::save("color", MENU_COLORS[row]); _menuOpen = false; break;
-                        case PAGE_BRIGHT: settings.onBrightnessCommand(MENU_BRIGHT[row]); CydStandalone::save("bright", MENU_BRIGHT[row]); _menuOpen = false; break;
-                        case PAGE_GAMES:
-                            _menuOpen = false;
-                            if (row == 0) pong.onCommand("START", now); else rpg.onCommand("START", now);
-                            break;
-                    }
+                    select(i, personality, settings, pong, rpg, now);
                 }
+                break;
             }
         }
         return true;
@@ -146,18 +132,36 @@ public:
 
     bool menuOpen() const { return _menuOpen; }
 
+    // Botao de menu (tres riscos) no topo, entre o clima e o relogio. Fundo
+    // proprio para aparecer em qualquer tema.
+    void renderMenuIcon(IDisplay& display) const {
+        display.fillRect(70, 0, 20, 13, 0, 0, 0);
+        display.drawRoundedRect(70, 0, 20, 13, 3, 0, 200, 255);
+        for (int i = 0; i < 3; i++) display.fillRect(74, 3 + i * 3, 12, 1, 255, 255, 255);
+    }
+
     void renderMenu(IDisplay& display, const DeviceSettings& settings, const CydNetInfo& net) const {
         if (_menuPage == PAGE_NET) { renderNetwork(display, net); return; }
         static const char* TITLES[] = {"CONFIGURAR", "TEMA", "COR (TEMA DEFAULT)", "BRILHO %", "JOGOS", "REDE"};
         display.drawText(TITLES[_menuPage], 6, 3, 255, 255, 255);
-        int count = pageRows(_menuPage);
+        int count = pageCount(_menuPage);
         for (int i = 0; i < count; i++) {
-            int y = MENU_FIRST_ROW_Y + i * MENU_ROW_H;
+            int x, y, w, h;
+            tileRect(count, i, x, y, w, h);
             bool back = (i == count - 1);
+            uint8_t r = back ? 120 : 0, g = back ? 120 : 200, b = back ? 120 : 255;
+            if (_menuPage == PAGE_COLOR && !back) tileColor(i, r, g, b);  // botao na propria cor
+            display.drawRoundedRect(x, y, w, h, 4, r, g, b);
+            display.drawRoundedRect(x + 1, y + 1, w - 2, h - 2, 3, r, g, b);
+            // Rotulo em 1 ou 2 linhas ('\n'), centrado no botao.
             char label[24];
-            rowLabel(_menuPage, i, settings, label, sizeof(label));
-            display.drawRoundedRect(6, y, 148, MENU_ROW_H - 1, 2, back ? 120 : 0, back ? 120 : 200, back ? 120 : 255);
-            display.drawText(label, 12, y + 2, back ? 160 : 255, back ? 160 : 255, back ? 160 : 255);
+            tileLabel(_menuPage, i, settings, label, sizeof(label));
+            char* second = strchr(label, '\n');
+            if (second) *second++ = '\0';
+            int ty = y + h / 2 - (second ? 8 : 3);
+            uint8_t ink = back ? 170 : 255;
+            display.drawText(label, x + (w - (int)strlen(label) * 6 + 1) / 2, ty, ink, ink, ink);
+            if (second) display.drawText(second, x + (w - (int)strlen(second) * 6 + 1) / 2, ty + 10, ink, ink, ink);
         }
     }
 
@@ -189,8 +193,6 @@ public:
 
 private:
     enum MenuPage { PAGE_MAIN = 0, PAGE_THEME, PAGE_COLOR, PAGE_BRIGHT, PAGE_GAMES, PAGE_NET };
-    static const int MENU_FIRST_ROW_Y = 14;
-    static const int MENU_ROW_H = 12;  // 9 linhas cabem em 128 px
     static const unsigned long MENU_IDLE_MS = 15000;
     static constexpr const char* MENU_THEMES[8] = {"DEFAULT", "GATINHO", "MATRIX", "P2M2", "PEEMO84", "GAMEBOY", "TAMAGOTCHI", "XP"};
     static constexpr const char* MENU_COLORS[6] = {"BLUE", "GREEN", "AMBER", "RED", "PINK", "WHITE"};
@@ -219,8 +221,8 @@ private:
         d.drawText("Toque para voltar", 4, 112, 160, 160, 160);
     }
 
-    // Numero de linhas da pagina, contando o VOLTAR no fim.
-    static int pageRows(MenuPage p) {
+    // Botoes da pagina, contando o VOLTAR/FECHAR no fim.
+    static int pageCount(MenuPage p) {
         switch (p) {
             case PAGE_MAIN: return 7;    // Tema, Cor, Brilho, CRT, Jogos, Rede, Fechar
             case PAGE_THEME: return 9;   // 8 temas + Voltar
@@ -230,20 +232,60 @@ private:
         }
     }
 
-    static void rowLabel(MenuPage p, int i, const DeviceSettings& settings, char* out, size_t n) {
-        if (i == pageRows(p) - 1) { snprintf(out, n, p == PAGE_MAIN ? "FECHAR" : "VOLTAR"); return; }
+    // Grade centrada abaixo do titulo, a mais quadrada possivel no canvas 160x128.
+    static void tileRect(int count, int i, int& x, int& y, int& w, int& h) {
+        const int GAP = 3, TOP = 14, AREA_H = 112;
+        int cols = count <= 3 ? count : (count <= 6 || count == 9) ? 3 : 4;
+        int rows = (count + cols - 1) / cols;
+        w = (160 - GAP * (cols + 1)) / cols;
+        h = (AREA_H - GAP * (rows - 1)) / rows;
+        if (h > w) h = w;  // nunca mais alto que largo
+        x = (160 - (cols * w + (cols - 1) * GAP)) / 2 + (i % cols) * (w + GAP);
+        y = TOP + (AREA_H - (rows * h + (rows - 1) * GAP)) / 2 + (i / cols) * (h + GAP);
+    }
+
+    static void tileLabel(MenuPage p, int i, const DeviceSettings& settings, char* out, size_t n) {
+        if (i == pageCount(p) - 1) { snprintf(out, n, p == PAGE_MAIN ? "FECHAR" : "VOLTAR"); return; }
         switch (p) {
             case PAGE_MAIN: {
                 static const char* L[] = {"TEMA", "COR", "BRILHO", "", "JOGOS", "REDE"};
-                if (i == 3) snprintf(out, n, "FILTRO CRT: %s", settings.scanlinesEnabled() ? "LIGADO" : "DESLIG.");
+                if (i == 3) snprintf(out, n, "CRT\n%s", settings.scanlinesEnabled() ? "SIM" : "NAO");
                 else snprintf(out, n, "%s", L[i]);
                 break;
             }
-            case PAGE_THEME: snprintf(out, n, "%s", MENU_THEMES[i]); break;
+            // "TAMAGOTCHI" nao cabe num botao: rotulo curto.
+            case PAGE_THEME: snprintf(out, n, "%s", i == 6 ? "TAMA" : MENU_THEMES[i]); break;
             case PAGE_COLOR: snprintf(out, n, "%s", MENU_COLORS[i]); break;
-            case PAGE_BRIGHT: snprintf(out, n, "%s%s", MENU_BRIGHT[i], settings.brightness() == atoi(MENU_BRIGHT[i]) ? "  <" : ""); break;
-            default: snprintf(out, n, i == 0 ? "PONG" : "BATALHA RPG"); break;
+            case PAGE_BRIGHT: snprintf(out, n, settings.brightness() == atoi(MENU_BRIGHT[i]) ? "%s%%\nATUAL" : "%s%%", MENU_BRIGHT[i]); break;
+            default: snprintf(out, n, i == 0 ? "PONG" : "RPG"); break;
         }
+    }
+
+    static void tileColor(int i, uint8_t& r, uint8_t& g, uint8_t& b) {
+        static const uint8_t C[6][3] = {{0, 200, 255}, {60, 230, 90}, {255, 176, 0}, {255, 60, 60}, {255, 110, 180}, {255, 255, 255}};
+        r = C[i][0]; g = C[i][1]; b = C[i][2];
+    }
+
+    void select(int i, Personality& personality, DeviceSettings& settings, PongGame& pong, RpgBattle& rpg, unsigned long now) {
+        switch (_menuPage) {
+            case PAGE_MAIN:
+                if (i == 3) {  // Filtro CRT: alterna direto
+                    settings.onScanlinesCommand(settings.scanlinesEnabled() ? "OFF" : "ON");
+                    CydStandalone::save("crt", settings.scanlinesEnabled() ? "ON" : "OFF");
+                    _menuOpen = false;
+                } else {
+                    _menuPage = (i == 0) ? PAGE_THEME : (i == 1) ? PAGE_COLOR : (i == 2) ? PAGE_BRIGHT : (i == 4) ? PAGE_GAMES : PAGE_NET;
+                }
+                return;
+            case PAGE_THEME: personality.onThemeCommand(MENU_THEMES[i], now); CydStandalone::save("theme", MENU_THEMES[i]); break;
+            case PAGE_COLOR: personality.onClassicColorCommand(MENU_COLORS[i]); CydStandalone::save("color", MENU_COLORS[i]); break;
+            case PAGE_BRIGHT: settings.onBrightnessCommand(MENU_BRIGHT[i]); CydStandalone::save("bright", MENU_BRIGHT[i]); break;
+            case PAGE_GAMES:
+                if (i == 0) pong.onCommand("START", now); else rpg.onCommand("START", now);
+                break;
+            default: break;
+        }
+        _menuOpen = false;
     }
 
     static const unsigned long RPG_TAP_DEBOUNCE_MS = 250;

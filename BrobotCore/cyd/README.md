@@ -56,8 +56,8 @@ driver CH340 para a porta COM.
   mínimo 3%). Padrão 100 a cada boot; não é gravado. Testado: degraus visíveis, sem tremor.
 - **Sem LDR**: GPIO 34 (e 35/36/39/32) não variam com luz nesta placa, então não há
   brilho automático.
-- **Menu na tela** (`CydExtras.h`): toque no canto superior direito. Opções: Tema, Cor,
-  Brilho, Filtro CRT e Jogos (Pong/RPG). Só com um cliente conectado; fecha após 15 s.
+- **Menu na tela** (`CydExtras.h`): toque no ícone de menu no topo, ao centro. Grade de botões: Tema, Cor,
+  Brilho, Filtro CRT, Jogos (Pong/RPG) e Rede. Funciona sem PC; fecha após 15 s.
 - **Ordem dos bytes das cores**: o `pushImage` da LovyanGFX com `uint16_t*` assume bytes
   invertidos. `CydPanel::pushRow` converte para `lgfx::rgb565_t*`; sem isso todas as cores
   saem trocadas (o fundo cinza do tema P2M2 aparecia verde).

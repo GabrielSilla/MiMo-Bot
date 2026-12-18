@@ -469,6 +469,9 @@ void loop() {
             }
 #else
             renderPersonalityFrame(now);
+#if BROBOT_CYD
+            cydExtras.renderMenuIcon(display);
+#endif
 #endif
         }
         display.present();
