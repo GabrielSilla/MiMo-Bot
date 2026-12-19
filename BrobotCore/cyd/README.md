@@ -72,3 +72,8 @@ driver CH340 para a porta COM.
   com retorno `http://127.0.0.1:8888/callback`. Login em `http://<IP da placa>` (PKCE; expira em ~6 meses).
 - Enquanto o Spotify toca, o Peemo danca e mostra a faixa (consulta a cada 5 s).
 - **IA sem o Sender**: `peemo-mini/` envia o que o Claude Code e o Cursor fazem (Wi-Fi `/ai` ou USB `@AI|...`); botao IA no menu.
+
+- **FOCO (Pomodoro)**: foco, pausa e pausa longa a cada quatro (padrao 25/5/15), ajustaveis em AJUSTAR; AUTO inicia a fase seguinte sozinha. O tempo restante fica ao lado do icone de menu. CLIMA > TELA mostra/esconde o tempo na tela inicial; AVISOS > NOITE liga/desliga o silencio das 23h as 7h.
+- **CLIMA**: agora e os proximos dias (open-meteo, Assis-SP).
+- **AVISOS**: agua e pausa (desligado, 30, 45, 60 ou 90 min) e frases aleatorias. Sem avisos das 23h as 7h.
+- **FOTOS**: guardadas na memoria da placa (LittleFS, ~900 KB) como pixels crus RGB565 320x240 (150 KB, cabem 6); envio e exclusao em http://<IP da placa>/fotos (sem senha, so na rede local). Na foto, toque na esquerda/direita troca e no meio sai.

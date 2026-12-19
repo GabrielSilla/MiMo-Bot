@@ -27,11 +27,39 @@ struct CydNetInfo {
     volatile int internetMs = -2;  // -2 = ainda nao mediu, -1 = sem conexao
     volatile int devices = -1;     // -1 = ainda procurando
     volatile int speedKbps = -2;   // -2 = nao medida, -1 = falhou, -3 = medindo
+    // Previsao: hoje e os 3 dias seguintes.
+    static const int DAYS = 4;
+    volatile int days = 0;
+    int8_t maxC[DAYS] = {}, minC[DAYS] = {};
+    uint8_t dayCode[DAYS] = {}, rainPct[DAYS] = {};
 };
 
 class CydStandalone {
 public:
     const CydNetInfo& info() const { return _info; }
+
+    // Lembretes (menu AVISOS): 0 = desligado.
+    int waterMin() const { return _waterMin; }
+    int pauseMin() const { return _pauseMin; }
+    bool thoughts() const { return _thoughts; }
+    void cycleWater(unsigned long now) { _waterMin = nextInterval(_waterMin); _lastWaterAt = now; saveNumber("water", _waterMin); }
+    void cyclePause(unsigned long now) { _pauseMin = nextInterval(_pauseMin); _lastBreakAt = now; saveNumber("pause", _pauseMin); }
+    void toggleThoughts(unsigned long now) { _thoughts = !_thoughts; _lastThoughtAt = now; saveNumber("frases", _thoughts); }
+
+    bool showWeather() const { return _showWeather; }
+    bool nightQuiet() const { return _nightQuiet; }
+    void toggleShowWeather() { _showWeather = !_showWeather; _lastSyncAt = 0; saveNumber("tempo", _showWeather); }
+    void toggleNightQuiet() { _nightQuiet = !_nightQuiet; _lastSyncAt = 0; saveNumber("noite", _nightQuiet); }
+
+    // Nome curto do tempo para a tela CLIMA.
+    static const char* conditionName(int code) {
+        if (code <= 1) return "Sol";
+        if (code <= 3) return "Nublado";
+        if (code <= 48) return "Neblina";
+        if (code >= 95) return "Temporal";
+        if ((code >= 71 && code <= 77) || code == 85 || code == 86) return "Neve";
+        return "Chuva";
+    }
 
     void requestSpeedTest() { if (_info.speedKbps != -3) { _info.speedKbps = -3; _speedWanted = true; } }
 
@@ -63,12 +91,17 @@ public:
         String color = prefs.getString("color", "");
         String bright = prefs.getString("bright", "");
         String crt = prefs.getString("crt", "");
+        _waterMin = prefs.getInt("water", 45);
+        _pauseMin = prefs.getInt("pause", 60);
+        _thoughts = prefs.getInt("frases", 1) != 0;
+        _showWeather = prefs.getInt("tempo", 1) != 0;
+        _nightQuiet = prefs.getInt("noite", 1) != 0;
         prefs.end();
         if (theme.length()) personality.onThemeCommand(theme.c_str(), now);
         if (color.length()) personality.onClassicColorCommand(color.c_str());
         if (bright.length()) settings.onBrightnessCommand(bright.c_str());
         if (crt.length()) settings.onScanlinesCommand(crt.c_str());
-        _lastBreakAt = _lastThoughtAt = now;
+        _lastBreakAt = _lastThoughtAt = _lastWaterAt = now;
         strlcpy(_info.city, CITY, sizeof(_info.city));
         _info.located = true;
         configTime(-3 * 3600, 0, "pool.ntp.org", "time.google.com");  // Brasilia; o clima confirma o fuso
@@ -83,7 +116,8 @@ public:
     }
 
     // Todo loop(). Com PC conectado quem manda hora/clima/frases e o Sender.
-    void update(Personality& personality, unsigned long now, bool pcConnected, bool idle) {
+    // `focus`: Pomodoro contando (ele ja cuida das pausas); `quiet`: sem frases.
+    void update(Personality& personality, unsigned long now, bool pcConnected, bool idle, bool focus, bool quiet) {
         if (pcConnected) { _lastSyncAt = 0; return; }
         if (_lastSyncAt == 0 || now - _lastSyncAt >= 2000) {
             _lastSyncAt = now | 1;
@@ -97,19 +131,26 @@ public:
             if (_info.hasWeather) {
                 char buf[16];
                 snprintf(buf, sizeof(buf), "%d %s", (int)_info.tempC, condition(_info.weatherCode));
-                personality.onWeatherCommand(buf, now);
+                personality.onWeatherCommand(_showWeather ? buf : "", now);
             }
-            _night = hasTime && (t.tm_hour >= 23 || t.tm_hour < 7);
+            _night = _nightQuiet && hasTime && (t.tm_hour >= 23 || t.tm_hour < 7);
         }
         if (_messageAt != 0 && now - _messageAt >= THOUGHT_SHOW_MS) {
             _messageAt = 0;
             personality.onMessageCommand("", now);
         }
         if (!idle || _night) return;
-        if (now - _lastBreakAt >= BREAK_EVERY_MS) {
-            _lastBreakAt = _lastThoughtAt = now;
-            personality.onNotifyCommand("HAPPY Hora de uma pausa! Levante e beba agua.", now);
-        } else if (now - _lastThoughtAt >= THOUGHT_EVERY_MS) {
+        if (focus) _lastBreakAt = now;
+        bool water = _waterMin && now - _lastWaterAt >= _waterMin * 60000UL;
+        bool pause = _pauseMin && now - _lastBreakAt >= _pauseMin * 60000UL;
+        if (water || pause) {
+            if (water) _lastWaterAt = now;
+            if (pause) _lastBreakAt = now;
+            _lastThoughtAt = now;
+            personality.onNotifyCommand(water && pause ? "HAPPY Hora de uma pausa! Levante e beba agua."
+                                        : water        ? "HAPPY Hora de beber agua!"
+                                                       : "HAPPY Levante e se alongue um pouco!", now);
+        } else if (_thoughts && !quiet && now - _lastThoughtAt >= THOUGHT_EVERY_MS) {
             _lastThoughtAt = _messageAt = now;
             static const char* const PHRASES[] = {
                 "Ja bebeu agua hoje?", "Estou de olho em voce.", "Um passo de cada vez.",
@@ -120,7 +161,35 @@ public:
     }
 
 private:
-    static const unsigned long BREAK_EVERY_MS = 60UL * 60 * 1000;
+    int _waterMin = 45, _pauseMin = 60;
+    bool _thoughts = true;
+    bool _showWeather = true, _nightQuiet = true;
+    unsigned long _lastWaterAt = 0;
+
+    static int nextInterval(int m) { return m == 0 ? 30 : m == 30 ? 45 : m == 45 ? 60 : m == 60 ? 90 : 0; }
+    static void saveNumber(const char* key, int value) {
+        Preferences prefs;
+        prefs.begin("cydui", false);
+        prefs.putInt(key, value);
+        prefs.end();
+    }
+
+    // Vetor "chave":[...] do JSON, a partir de `from`; devolve quantos leu.
+    static int jsonArray(const String& body, const char* key, float* out, int max, int from) {
+        String k = String("\"") + key + "\":[";
+        int i = body.indexOf(k, from);
+        if (i < 0) return 0;
+        i += k.length();
+        int end = body.indexOf(']', i), n = 0;
+        while (n < max && i < end) {
+            out[n++] = body.substring(i, end).toFloat();
+            int comma = body.indexOf(',', i);
+            if (comma < 0 || comma > end) break;
+            i = comma + 1;
+        }
+        return n;
+    }
+
     static const unsigned long THOUGHT_EVERY_MS = 12UL * 60 * 1000;
     static const unsigned long THOUGHT_SHOW_MS = 10000;
 
@@ -167,7 +236,8 @@ private:
     bool fetchWeather() {
         String body;
         String url = "http://api.open-meteo.com/v1/forecast?latitude=" + String(CITY_LAT, 4) +
-                     "&longitude=" + String(CITY_LON, 4) + "&current=temperature_2m,weather_code&timezone=auto";
+                     "&longitude=" + String(CITY_LON, 4) + "&current=temperature_2m,weather_code"
+                     "&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max&forecast_days=4&timezone=auto";
         if (!httpGet(url, body)) return false;
         int cur = body.indexOf("\"current\":");  // antes disso vem "current_units"
         float temp, code;
@@ -177,6 +247,22 @@ private:
         _info.tempC = (int)lroundf(temp);
         _info.weatherCode = (int)code;
         _info.hasWeather = true;
+        int daily = body.indexOf("\"daily\":");
+        if (daily >= 0) {
+            float c[CydNetInfo::DAYS], hi[CydNetInfo::DAYS], lo[CydNetInfo::DAYS], rain[CydNetInfo::DAYS] = {};
+            int n = jsonArray(body, "weather_code", c, CydNetInfo::DAYS, daily);
+            n = min(n, jsonArray(body, "temperature_2m_max", hi, CydNetInfo::DAYS, daily));
+            n = min(n, jsonArray(body, "temperature_2m_min", lo, CydNetInfo::DAYS, daily));
+            jsonArray(body, "precipitation_probability_max", rain, CydNetInfo::DAYS, daily);
+            for (int i = 0; i < n; i++) {
+                _info.dayCode[i] = (uint8_t)c[i];
+                _info.maxC[i] = (int8_t)lroundf(hi[i]);
+                _info.minC[i] = (int8_t)lroundf(lo[i]);
+                _info.rainPct[i] = (uint8_t)rain[i];
+            }
+            _info.days = n;
+            Serial.printf("NET previsao=%d dias, hoje %d/%dC chuva %d%%\n", n, _info.maxC[0], _info.minC[0], _info.rainPct[0]);
+        }
         return true;
     }
 

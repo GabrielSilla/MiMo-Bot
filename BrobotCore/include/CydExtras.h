@@ -17,6 +17,8 @@
 #include "CydStandalone.h"
 #include "CydSpotify.h"
 #include "CydDev.h"
+#include "CydFocus.h"
+#include "CydGallery.h"
 #include "PongGame.h"
 #include "RpgBattle.h"
 
@@ -111,7 +113,7 @@ public:
             return false;
         }
 
-        if (now - _menuLastActivity > (_menuPage == PAGE_MUSIC ? 300000UL : _menuPage == PAGE_NET ? 60000UL : MENU_IDLE_MS)) { _menuOpen = false; return true; }
+        if (now - _menuLastActivity > (_menuPage == PAGE_MUSIC ? 300000UL : _menuPage == PAGE_NET || _menuPage == PAGE_FOCUS ? 60000UL : _menuPage >= PAGE_WEATHER ? 30000UL : MENU_IDLE_MS)) { _menuOpen = false; return true; }
         if (edge && now - _menuOpenedAt > 400) {
             _menuLastActivity = now;
             // pixel da tela -> canvas logico 160x128 (inverso do present())
@@ -124,6 +126,37 @@ public:
                     else if (i == 1) _netAction = NET_PORTAL;
                     else if (i == 2) _netAction = NET_TOGGLE;
                     else _menuPage = PAGE_MAIN;
+                }
+                return true;
+            }
+            if (_menuPage == PAGE_FOCUS || _menuPage == PAGE_WEATHER || _menuPage == PAGE_REMIND || _menuPage == PAGE_FOCUSCFG || _menuPage == PAGE_PHOTOS) {
+                if (ly < 18 && lx >= TOP_BTN_X - 6) {  // botao do canto superior
+                    if (_menuPage == PAGE_FOCUS) _menuPage = PAGE_FOCUSCFG;
+                    else if (_menuPage == PAGE_FOCUSCFG && focus) focus->toggleAuto();
+                    else if (_menuPage == PAGE_WEATHER && standalone) standalone->toggleShowWeather();
+                    else if (_menuPage == PAGE_REMIND && standalone) standalone->toggleNightQuiet();
+                    return true;
+                }
+                if (ly < NET_BTN_Y - 4) return true;
+                for (int i = 0; i < 4; i++) {
+                    if (lx < netButtonX(i) || lx >= netButtonX(i) + NET_BTN_W) continue;
+                    if (i == 3) _menuPage = _menuPage == PAGE_FOCUSCFG ? PAGE_FOCUS : PAGE_MAIN;
+                    else if (_menuPage == PAGE_PHOTOS && gallery) {
+                        if (i == 0) { gallery->open(); if (gallery->viewing()) _menuOpen = false; }
+                        else if (i == 1) gallery->cycleAuto();
+                    } else if (_menuPage == PAGE_FOCUSCFG && focus) {
+                        if (i == 0) focus->cycleFocus();
+                        else if (i == 1) focus->cycleShort();
+                        else focus->cycleLong();
+                    } else if (_menuPage == PAGE_FOCUS && focus) {
+                        if (i == 0) focus->startPause(now);
+                        else if (i == 1) focus->skip();
+                        else focus->reset();
+                    } else if (_menuPage == PAGE_REMIND && standalone) {
+                        if (i == 0) standalone->cycleWater(now);
+                        else if (i == 1) standalone->cyclePause(now);
+                        else standalone->toggleThoughts(now);
+                    }
                 }
                 return true;
             }
@@ -154,6 +187,11 @@ public:
     }
 
     CydDev* dev = nullptr;  // botao IA do menu
+    CydFocus* focus = nullptr;
+    CydGallery* gallery = nullptr;
+    CydStandalone* standalone = nullptr;  // lembretes
+
+    void closeMenu() { _menuOpen = false; }
 
     bool menuOpen() const { return _menuOpen; }
     bool musicOpen() const { return _menuOpen && _menuPage == PAGE_MUSIC; }
@@ -169,12 +207,19 @@ public:
 
     // Botao de menu (tres riscos) na base, ao centro. A caixa de mensagem sobe na
     // CYD (ver Face.cpp) para ele nao tapar o texto. Segue a cor do menu COR.
+    // Com o Pomodoro em andamento, o tempo restante fica ao lado do icone.
     void renderMenuIcon(IDisplay& display, ClassicColor color) const {
         uint8_t r, g, b;
         cydThemeColor(color, r, g, b);
         display.fillRect(63, 115, 34, 13, 0, 0, 0);
         display.drawRoundedRect(63, 115, 34, 13, 3, r, g, b);
         for (int i = 0; i < 3; i++) display.fillRect(70, 117 + i * 3, 20, 2, r, g, b);
+        if (focus && focus->started()) {
+            char left[8];
+            focus->clock(millis(), left, sizeof(left));
+            display.fillRect(100, 117, 33, 10, 0, 0, 0);
+            display.drawText(left, 102, 118, r, g, b);
+        }
     }
 
     void renderMenu(IDisplay& display, const DeviceSettings& settings, const CydNetInfo& net, const CydSpotifyInfo& music,
@@ -183,6 +228,11 @@ public:
         cydThemeColor(color, ar, ag, ab);
         if (_menuPage == PAGE_NET) { renderNetwork(display, net, ar, ag, ab); return; }
         if (_menuPage == PAGE_MUSIC) { renderMusic(display, music, ar, ag, ab); return; }
+        if (_menuPage == PAGE_FOCUS) { renderFocus(display, ar, ag, ab); return; }
+        if (_menuPage == PAGE_WEATHER) { renderWeather(display, net, ar, ag, ab); return; }
+        if (_menuPage == PAGE_REMIND) { renderReminders(display, ar, ag, ab); return; }
+        if (_menuPage == PAGE_FOCUSCFG) { renderFocusConfig(display, ar, ag, ab); return; }
+        if (_menuPage == PAGE_PHOTOS) { renderPhotos(display, ar, ag, ab); return; }
         static const char* TITLES[] = {"MENU", "TEMA", "COR (TEMA DEFAULT)", "BRILHO %", "JOGOS", "REDE"};
         display.drawText(TITLES[_menuPage], 6, 3, ar, ag, ab);
         int count = pageCount(_menuPage);
@@ -233,7 +283,7 @@ public:
     }
 
 private:
-    enum MenuPage { PAGE_MAIN = 0, PAGE_THEME, PAGE_COLOR, PAGE_BRIGHT, PAGE_GAMES, PAGE_NET, PAGE_MUSIC };
+    enum MenuPage { PAGE_MAIN = 0, PAGE_THEME, PAGE_COLOR, PAGE_BRIGHT, PAGE_GAMES, PAGE_NET, PAGE_MUSIC, PAGE_FOCUS, PAGE_WEATHER, PAGE_REMIND, PAGE_FOCUSCFG, PAGE_PHOTOS };
     static const unsigned long MENU_IDLE_MS = 15000;
     static constexpr const char* MENU_THEMES[8] = {"DEFAULT", "GATINHO", "MATRIX", "P2M2", "PEEMO84", "GAMEBOY", "TAMAGOTCHI", "XP"};
     static constexpr const char* MENU_COLORS[6] = {"BLUE", "GREEN", "AMBER", "RED", "PINK", "WHITE"};
@@ -291,6 +341,119 @@ private:
         }
     }
 
+    // Fileira de ate 4 botoes na base (o ultimo e VOLTAR); rotulo vazio = sem botao.
+    static void renderRow(IDisplay& d, const char* const labels[4], uint8_t r, uint8_t g, uint8_t b) {
+        for (int i = 0; i < 4; i++) {
+            if (!labels[i][0]) continue;
+            bool back = (i == 3);
+            d.drawRoundedRect(netButtonX(i), NET_BTN_Y, NET_BTN_W, 34, 4, back ? 120 : r, back ? 120 : g, back ? 120 : b);
+            d.drawText(labels[i], netButtonX(i) + (NET_BTN_W - (int)strlen(labels[i]) * 6 + 1) / 2, NET_BTN_Y + 14, 255, 255, 255);
+        }
+    }
+
+    static void centered(IDisplay& d, const char* s, int y, uint8_t r, uint8_t g, uint8_t b) {
+        d.drawText(s, (160 - (int)strlen(s) * 6 + 1) / 2, y, r, g, b);
+    }
+
+    static const int TOP_BTN_X = 106;
+    static void topButton(IDisplay& d, const char* label, uint8_t r, uint8_t g, uint8_t b) {
+        d.drawRoundedRect(TOP_BTN_X, 1, 52, 13, 3, r, g, b);
+        d.drawText(label, TOP_BTN_X + (52 - (int)strlen(label) * 6 + 1) / 2, 4, 255, 255, 255);
+    }
+
+    void renderFocusConfig(IDisplay& d, uint8_t r, uint8_t g, uint8_t b) const {
+        if (!focus) return;
+        char line[27];
+        d.drawText("AJUSTES", 6, 3, r, g, b);
+        topButton(d, focus->autoStart() ? "AUTO SIM" : "AUTO NAO", r, g, b);
+        snprintf(line, sizeof(line), "Foco: %d min", focus->focusMin()); d.drawText(line, 3, 22, 255, 255, 255);
+        snprintf(line, sizeof(line), "Pausa: %d min", focus->shortMin()); d.drawText(line, 3, 34, 255, 255, 255);
+        snprintf(line, sizeof(line), "Pausa longa: %d min", focus->longMin()); d.drawText(line, 3, 46, 255, 255, 255);
+        d.drawText("AUTO: segue sozinho.", 3, 64, 150, 150, 150);
+        d.drawText("Toque para mudar.", 3, 76, 150, 150, 150);
+        const char* labels[4] = {"FOCO", "PAUSA", "LONGA", "VOLTAR"};
+        renderRow(d, labels, r, g, b);
+    }
+
+    void renderPhotos(IDisplay& d, uint8_t r, uint8_t g, uint8_t b) const {
+        if (!gallery) return;
+        char line[27];
+        d.drawText("FOTOS", 6, 3, r, g, b);
+        int n = gallery->count();
+        if (n < 0) d.drawText("Memoria indisponivel.", 3, 20, 255, 90, 90);
+        else { snprintf(line, sizeof(line), "Guardadas: %d", n); d.drawText(line, 3, 20, 255, 255, 255); }
+        d.drawText("Envie pelo navegador:", 3, 34, 150, 150, 150);
+        if (WiFi.status() == WL_CONNECTED) snprintf(line, sizeof(line), "%s/fotos", WiFi.localIP().toString().c_str());
+        else snprintf(line, sizeof(line), "(sem Wi-Fi)");
+        d.drawText(line, 3, 45, r, g, b);
+        if (gallery->autoSeconds()) snprintf(line, sizeof(line), "Passa a cada %d s", gallery->autoSeconds());
+        else snprintf(line, sizeof(line), "Passa so no toque");
+        d.drawText(line, 3, 60, 255, 255, 255);
+        d.drawText("Na foto: meio sai.", 3, 74, 150, 150, 150);
+        const char* labels[4] = {"VER", "AUTO", "", "VOLTAR"};
+        renderRow(d, labels, r, g, b);
+    }
+
+    void renderFocus(IDisplay& d, uint8_t r, uint8_t g, uint8_t b) const {
+        if (!focus) return;
+        unsigned long now = millis();
+        char line[27];
+        d.drawText("POMODORO", 6, 3, r, g, b);
+        topButton(d, "AJUSTAR", r, g, b);
+        snprintf(line, sizeof(line), "%s %d de %d", focus->longBreak() ? "PAUSA LONGA" : focus->onBreak() ? "PAUSA" : "FOCO",
+                 focus->round(), CydFocus::ROUNDS);
+        centered(d, line, 24, 255, 255, 255);
+        focus->clock(now, line, sizeof(line));
+        centered(d, line, 42, r, g, b);
+        centered(d, focus->running() ? "contando" : focus->started() ? "pausado" : "pronto", 58, 150, 150, 150);
+        const char* labels[4] = {focus->running() ? "PAUSA" : "IR", "PULAR", "ZERAR", "VOLTAR"};
+        renderRow(d, labels, r, g, b);
+    }
+
+    void renderWeather(IDisplay& d, const CydNetInfo& net, uint8_t r, uint8_t g, uint8_t b) const {
+        static const char* const WEEK[] = {"Dom", "Seg", "Ter", "Qua", "Qui", "Sex", "Sab"};
+        char line[32];
+        snprintf(line, sizeof(line), "CLIMA %s", net.city);
+        d.drawText(line, 6, 3, r, g, b);
+        if (standalone) topButton(d, standalone->showWeather() ? "TELA SIM" : "TELA NAO", r, g, b);
+        if (!net.hasWeather) {
+            d.drawText("Buscando...", 6, 24, 255, 255, 255);
+        } else {
+            snprintf(line, sizeof(line), "Agora %dC  %s", (int)net.tempC, CydStandalone::conditionName(net.weatherCode));
+            d.drawText(line, 3, 17, 255, 255, 255);
+            d.drawText("     max/min chuva", 3, 30, 150, 150, 150);
+            struct tm t;
+            bool dated = getLocalTime(&t, 0);
+            for (int i = 0; i < net.days; i++) {
+                const char* day = i == 0 ? "Hoje" : dated ? WEEK[(t.tm_wday + i) % 7] : "+";
+                snprintf(line, sizeof(line), "%-4s %2d/%2d %3d%% %s", day, net.maxC[i], net.minC[i], net.rainPct[i],
+                         CydStandalone::conditionName(net.dayCode[i]));
+                d.drawText(line, 3, 42 + i * 11, i == 0 ? r : 255, i == 0 ? g : 255, i == 0 ? b : 255);
+            }
+        }
+        const char* labels[4] = {"", "", "", "VOLTAR"};
+        renderRow(d, labels, r, g, b);
+    }
+
+    void renderReminders(IDisplay& d, uint8_t r, uint8_t g, uint8_t b) const {
+        if (!standalone) return;
+        char line[27];
+        d.drawText("AVISOS", 6, 3, r, g, b);
+        auto put = [&](const char* name, int minutes, int y) {
+            if (minutes) snprintf(line, sizeof(line), "%s: a cada %d min", name, minutes);
+            else snprintf(line, sizeof(line), "%s: desligado", name);
+            d.drawText(line, 3, y, 255, 255, 255);
+        };
+        put("Agua", standalone->waterMin(), 22);
+        put("Pausa", standalone->pauseMin(), 36);
+        d.drawText(standalone->thoughts() ? "Frases: ligadas" : "Frases: desligadas", 3, 50, 255, 255, 255);
+        topButton(d, "NOITE", r, g, b);
+        d.drawText(standalone->nightQuiet() ? "Mudo das 23h as 7h: sim" : "Mudo das 23h as 7h: nao", 3, 64, 255, 255, 255);
+        d.drawText("Toque para mudar.", 3, 77, 150, 150, 150);
+        const char* labels[4] = {"AGUA", "PAUSA", "FRASES", "VOLTAR"};
+        renderRow(d, labels, r, g, b);
+    }
+
     static const int NET_BTN_W = 37;
     static const int NET_BTN_Y = 90;
     static int netButtonX(int i) { return 3 + i * 39; }
@@ -333,7 +496,7 @@ private:
     // Botoes da pagina, contando o VOLTAR/FECHAR no fim.
     static int pageCount(MenuPage p) {
         switch (p) {
-            case PAGE_MAIN: return 9;    // Tema, Cor, Brilho, CRT, Jogos, Rede, Musica, IA, Fechar
+            case PAGE_MAIN: return 13;   // Tema, Cor, Brilho, CRT, Jogos, Rede, Musica, IA, Foco, Clima, Avisos, Fotos, Fechar
             case PAGE_THEME: return 9;   // 8 temas + Voltar
             case PAGE_COLOR: return 7;   // 6 cores + Voltar
             case PAGE_BRIGHT: return 6;  // 5 niveis + Voltar
@@ -357,7 +520,7 @@ private:
         if (i == pageCount(p) - 1) { snprintf(out, n, p == PAGE_MAIN ? "FECHAR" : "VOLTAR"); return; }
         switch (p) {
             case PAGE_MAIN: {
-                static const char* L[] = {"TEMA", "COR", "BRILHO", "", "JOGOS", "REDE", "MUSICA", ""};
+                static const char* L[] = {"TEMA", "COR", "BRILHO", "", "JOGOS", "REDE", "MUSICA", "", "FOCO", "CLIMA", "AVISOS", "FOTOS"};
                 if (i == 3) snprintf(out, n, "CRT\n%s", settings.scanlinesEnabled() ? "SIM" : "NAO");
                 else if (i == 7) snprintf(out, n, "IA\n%s", dev && dev->enabled() ? "SIM" : "NAO");
                 else snprintf(out, n, "%s", L[i]);
@@ -380,6 +543,8 @@ private:
                     _menuOpen = false;
                 } else {
                     if (i == 6) { _menuPage = PAGE_MUSIC; return; }
+                    if (i == 11) { _menuPage = PAGE_PHOTOS; if (gallery) gallery->refresh(); return; }
+                    if (i >= 8) { _menuPage = i == 8 ? PAGE_FOCUS : i == 9 ? PAGE_WEATHER : PAGE_REMIND; return; }
                     if (i == 7) { if (dev) dev->toggle(); _menuOpen = false; return; }
                     _menuPage = (i == 0) ? PAGE_THEME : (i == 1) ? PAGE_COLOR : (i == 2) ? PAGE_BRIGHT : (i == 4) ? PAGE_GAMES : PAGE_NET;
                     if (_menuPage == PAGE_NET) _netAction = NET_TEST;  // mede ao abrir

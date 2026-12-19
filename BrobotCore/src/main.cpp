@@ -113,6 +113,8 @@ Personality personality;
 #include "CydExtras.h"
 CydExtras cydExtras;  // LED RGB + toque da CYD (ver CydExtras.h)
 CydStandalone cydStandalone;
+CydFocus cydFocus;
+CydGallery cydGallery;
 CydSpotify cydSpotify;
 CydDev cydDev;  // hora, clima, rede e lembretes sem PC
 #endif
@@ -243,6 +245,12 @@ portalState.message = "Acesse a rede Peemo-Setup. http://192.168.4.1 para config
     cydDev.begin();
     cydSpotify.dev = &cydDev;
     cydExtras.dev = &cydDev;
+    cydFocus.begin();
+    cydGallery.begin();
+    cydExtras.gallery = &cydGallery;
+    cydSpotify.gallery = &cydGallery;
+    cydExtras.focus = &cydFocus;
+    cydExtras.standalone = &cydStandalone;
     cydSpotify.begin();
 #endif
 }
@@ -354,10 +362,14 @@ void loop() {
     // e fora de Pong/RPG/STREAM (que tomam a tela inteira).
     bool cydActive = !pongGame.isActive() && !rpgBattle.isActive() && !streamMode.isActive();
     bool cydTouchNow = display.cydTouched();
-    bool menuConsumed = cydExtras.updateMenu(personality, deviceSettings, pongGame, rpgBattle, now, cydActive, cydTouchNow, display.cydTouchX(), display.cydTouchY());
+    bool inGallery = cydGallery.update(now, cydTouchNow, display.cydTouchX());  // fotos em tela cheia
+    bool menuConsumed = inGallery || cydExtras.updateMenu(personality, deviceSettings, pongGame, rpgBattle, now, cydActive, cydTouchNow, display.cydTouchX(), display.cydTouchY());
     cydExtras.update(personality, now, cydActive && !menuConsumed, cydActive && !menuConsumed && cydTouchNow);
     cydExtras.updateGames(pongGame, rpgBattle, now, display.cydTouched(), display.cydTouchX());
-    cydStandalone.update(personality, now, pcConnected, cydActive && !cydExtras.menuOpen());
+    if (cydFocus.update(personality, now, cydActive)) { cydExtras.closeMenu(); cydGallery.close(); }
+    if (!cydActive) cydGallery.close();
+    cydStandalone.update(personality, now, pcConnected, cydActive && !cydExtras.menuOpen(),
+                         cydFocus.running(), cydFocus.focusing() || cydDev.showing());
     cydSpotify.setActive(cydExtras.musicOpen());
     cydSpotify.dance(personality, now);
     cydDev.apply(personality, now);
@@ -504,6 +516,12 @@ void loop() {
 #endif
 #endif
         }
+#if BROBOT_CYD
+        if (cydGallery.takeClosed()) display.cydClearPanel();
+        if (cydGallery.viewing()) cydGallery.draw(now, [](int y, const uint16_t* px) { display.cydPhotoRow(y, px); },
+                                                  []() { display.cydMessage("Foto nao suportada"); });
+        else
+#endif
         display.present();
     }
 }

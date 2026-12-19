@@ -54,6 +54,9 @@ public:
 #if BROBOT_CYD
     // Toque da CYD (ver CydPanel.h). Nao faz parte de IDisplay: so existe neste hardware.
     bool cydTouched() { return _tft.touched(); }
+    void cydPhotoRow(int y, const uint16_t* px) { _tft.pushRow(0, y, CydPanel::WIDTH, px); }
+    void cydMessage(const char* text) { _tft.message(text); }
+    void cydClearPanel() { _tft.fillScreen(0); }
     int cydTouchX() { return _tft.touchX(); }
     int cydTouchY() { return _tft.touchY(); }
     void cydSetBrightness(int percent) { _tft.setBrightness(percent); }

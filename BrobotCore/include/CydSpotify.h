@@ -15,6 +15,7 @@
 #include <WiFi.h>
 #include <ESPmDNS.h>
 #include "CydDev.h"
+#include "CydGallery.h"
 #include "psa/crypto.h"
 #include "Personality.h"
 
@@ -36,6 +37,7 @@ public:
     enum Command { NONE, PREVIOUS, PLAY_PAUSE, NEXT, VOL_DOWN, VOL_UP };
 
     // Atividade das IAs: usa este mesmo servidor web (rota /ai).
+    CydGallery* gallery = nullptr;  // rotas /fotos
     CydDev* dev = nullptr;
 
     void begin() {
@@ -381,6 +383,7 @@ private:
 
     void startServer() {
         _server->on("/", HTTP_GET, [this]() { page(startForm()); });
+        if (gallery) gallery->routes(*_server);
         _server->on("/sair", HTTP_POST, [this]() {
             forget();
             page("<p>Desconectado.</p>" + startForm());

@@ -76,6 +76,13 @@ public:
         long x = 12 + ((long)_rawHoriz - 446) * 296 / (3807 - 446);
         return x < 0 ? 0 : (x > 319 ? 319 : (int)x);
     }
+    // JPEG em tela cheia, ajustado mantendo a proporcao.
+    // Tela preta com um aviso no canto (galeria).
+    void message(const char* text) {
+        _gfx.fillScreen(0);
+        _gfx.drawString(text, 8, 8);
+    }
+
     void startWrite() { _gfx.startWrite(); }
     void endWrite() { _gfx.endWrite(); }
 
