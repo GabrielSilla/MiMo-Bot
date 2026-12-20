@@ -113,11 +113,15 @@ public:
             return false;
         }
 
-        if (now - _menuLastActivity > (_menuPage == PAGE_MUSIC ? 300000UL : _menuPage == PAGE_NET || _menuPage == PAGE_FOCUS ? 60000UL : _menuPage >= PAGE_WEATHER ? 30000UL : MENU_IDLE_MS)) { _menuOpen = false; return true; }
+        if (now - _menuLastActivity > (_menuPage == PAGE_MUSIC || _menuPage == PAGE_CHAT ? 300000UL : _menuPage == PAGE_NET || _menuPage == PAGE_FOCUS ? 60000UL : _menuPage >= PAGE_WEATHER ? 30000UL : MENU_IDLE_MS)) { _menuOpen = false; return true; }
         if (edge && now - _menuOpenedAt > 400) {
             _menuLastActivity = now;
             // pixel da tela -> canvas logico 160x128 (inverso do present())
             int lx = (sx - 10) * 8 / 15, ly = sy * 8 / 15;
+            if (_menuPage == PAGE_CHAT) {
+                if (!chat || chat->touch(lx, ly)) _menuPage = PAGE_MAIN;
+                return true;
+            }
             if (_menuPage == PAGE_NET) {
                 if (ly < NET_BTN_Y - 4) return true;
                 for (int i = 0; i < 4; i++) {
@@ -191,6 +195,7 @@ public:
     CydDev* dev = nullptr;  // botao IA do menu
     CydFocus* focus = nullptr;
     CydGallery* gallery = nullptr;
+    CydChat* chat = nullptr;  // pagina CHAT
     CydStandalone* standalone = nullptr;  // lembretes
 
     void closeMenu() { _menuOpen = false; }
@@ -235,6 +240,7 @@ public:
         if (_menuPage == PAGE_REMIND) { renderReminders(display, ar, ag, ab); return; }
         if (_menuPage == PAGE_FOCUSCFG) { renderFocusConfig(display, ar, ag, ab); return; }
         if (_menuPage == PAGE_PHOTOS) { renderPhotos(display, ar, ag, ab); return; }
+        if (_menuPage == PAGE_CHAT) { if (chat) chat->render(display, ar, ag, ab); return; }
         static const char* TITLES[] = {"MENU", "TEMA", "COR (TEMA DEFAULT)", "BRILHO %", "JOGOS", "REDE"};
         display.drawText(TITLES[_menuPage], 6, 3, ar, ag, ab);
         int count = pageCount(_menuPage);
@@ -285,7 +291,7 @@ public:
     }
 
 private:
-    enum MenuPage { PAGE_MAIN = 0, PAGE_THEME, PAGE_COLOR, PAGE_BRIGHT, PAGE_GAMES, PAGE_NET, PAGE_MUSIC, PAGE_FOCUS, PAGE_WEATHER, PAGE_REMIND, PAGE_FOCUSCFG, PAGE_PHOTOS };
+    enum MenuPage { PAGE_MAIN = 0, PAGE_THEME, PAGE_COLOR, PAGE_BRIGHT, PAGE_GAMES, PAGE_NET, PAGE_MUSIC, PAGE_FOCUS, PAGE_WEATHER, PAGE_REMIND, PAGE_FOCUSCFG, PAGE_PHOTOS, PAGE_CHAT };
     static const unsigned long MENU_IDLE_MS = 15000;
     static constexpr const char* MENU_THEMES[8] = {"DEFAULT", "GATINHO", "MATRIX", "P2M2", "PEEMO84", "GAMEBOY", "TAMAGOTCHI", "XP"};
     static constexpr const char* MENU_COLORS[6] = {"BLUE", "GREEN", "AMBER", "RED", "PINK", "WHITE"};
@@ -505,7 +511,7 @@ private:
     // Botoes da pagina, contando o VOLTAR/FECHAR no fim.
     static int pageCount(MenuPage p) {
         switch (p) {
-            case PAGE_MAIN: return 13;   // Tema, Cor, Brilho, CRT, Jogos, Rede, Musica, IA, Foco, Clima, Avisos, Fotos, Fechar
+            case PAGE_MAIN: return 14;   // Tema, Cor, Brilho, CRT, Jogos, Rede, Musica, IA, Foco, Clima, Avisos, Fotos, Chat, Fechar
             case PAGE_THEME: return 9;   // 8 temas + Voltar
             case PAGE_COLOR: return 7;   // 6 cores + Voltar
             case PAGE_BRIGHT: return 6;  // 5 niveis + Voltar
@@ -529,7 +535,7 @@ private:
         if (i == pageCount(p) - 1) { snprintf(out, n, p == PAGE_MAIN ? "FECHAR" : "VOLTAR"); return; }
         switch (p) {
             case PAGE_MAIN: {
-                static const char* L[] = {"TEMA", "COR", "BRILHO", "", "JOGOS", "REDE", "MUSICA", "", "FOCO", "CLIMA", "AVISOS", "FOTOS"};
+                static const char* L[] = {"TEMA", "COR", "BRILHO", "", "JOGOS", "REDE", "MUSICA", "", "FOCO", "CLIMA", "AVISOS", "FOTOS", "CHAT"};
                 if (i == 3) snprintf(out, n, "CRT\n%s", settings.scanlinesEnabled() ? "SIM" : "NAO");
                 else if (i == 7) snprintf(out, n, "IA\n%s", dev && dev->enabled() ? "SIM" : "NAO");
                 else snprintf(out, n, "%s", L[i]);
@@ -552,6 +558,7 @@ private:
                     _menuOpen = false;
                 } else {
                     if (i == 6) { _menuPage = PAGE_MUSIC; return; }
+                    if (i == 12) { _menuPage = PAGE_CHAT; return; }
                     if (i == 11) { _menuPage = PAGE_PHOTOS; if (gallery) gallery->refresh(); return; }
                     if (i >= 8) { _menuPage = i == 8 ? PAGE_FOCUS : i == 9 ? PAGE_WEATHER : PAGE_REMIND; return; }
                     if (i == 7) { if (dev) dev->toggle(); _menuOpen = false; return; }

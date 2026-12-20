@@ -116,6 +116,7 @@ CydStandalone cydStandalone;
 CydFocus cydFocus;
 CydGallery cydGallery;
 CydSpotify cydSpotify;
+CydChat cydChat;
 CydDev cydDev;  // hora, clima, rede e lembretes sem PC
 #endif
 DeviceSettings deviceSettings;
@@ -250,6 +251,10 @@ portalState.message = "Acesse a rede Peemo-Setup. http://192.168.4.1 para config
     cydExtras.gallery = &cydGallery;
     cydSpotify.gallery = &cydGallery;
     cydGallery.quietNet = [](bool on) { return cydSpotify.quiet(on); };
+    cydChat.quietNet = [](bool on) { return cydSpotify.quiet(on); };
+    cydChat.begin();
+    cydExtras.chat = &cydChat;
+    cydSpotify.chat = &cydChat;
     cydExtras.focus = &cydFocus;
     cydExtras.standalone = &cydStandalone;
     cydSpotify.begin();

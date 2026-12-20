@@ -16,6 +16,7 @@
 #include <ESPmDNS.h>
 #include "CydDev.h"
 #include "CydGallery.h"
+#include "CydChat.h"
 #include "psa/crypto.h"
 #include "Personality.h"
 
@@ -38,6 +39,7 @@ public:
 
     // Atividade das IAs: usa este mesmo servidor web (rota /ai).
     CydGallery* gallery = nullptr;  // rotas /fotos
+    CydChat* chat = nullptr;        // rotas /chat
     CydDev* dev = nullptr;
 
     void begin() {
@@ -82,7 +84,7 @@ public:
         }
     }
 
-    // Consulta o Spotify a cada 3 s na tela MUSICA e a cada 5 s fora dela.
+    // Consulta o Spotify a cada 3 s, so com a tela MUSICA aberta.
     void setActive(bool on) { _active = on; }
     void command(Command c) { if (c != NONE) _command = c; }
 
@@ -126,6 +128,7 @@ private:
         _api->setReuse(true);
         for (;;) {
             vTaskDelay(pdMS_TO_TICKS(30));
+            if (chat) chat->service();  // pergunta do CHAT pendente (HTTPS nesta task)
             if (WiFi.status() != WL_CONNECTED) {
                 if (_active) setError("Sem Wi-Fi");
                 stopped();
@@ -139,9 +142,13 @@ private:
             }
             _held = false;
 
+            // Fora da tela MUSICA nao consulta nem mantem conexao: libera ~40 KB
+            // para o chat e as fotos (o Peemo deixa de dancar sozinho).
             if (!_active) {
+                if (wasActive) { _apiClient->stop(); stopped(); }
                 wasActive = false;
                 _command = NONE;
+                continue;
             } else if (!wasActive) {
                 wasActive = true;
                 _nextPoll = 0;
@@ -403,6 +410,7 @@ private:
     void startServer() {
         _server->on("/", HTTP_GET, [this]() { page(startForm()); });
         if (gallery) gallery->routes(*_server);
+        if (chat) chat->routes(*_server);
         _server->on("/sair", HTTP_POST, [this]() {
             forget();
             page("<p>Desconectado.</p>" + startForm());

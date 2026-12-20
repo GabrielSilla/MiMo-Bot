@@ -70,10 +70,11 @@ driver CH340 para a porta COM.
   Peemo-Setup; toque cancela), DESLIG/LIGAR o Wi-Fi (não é salvo) e VOLTAR.
 - **MUSICA (Spotify)**: controle pela Web API, sem PC. Exige Premium e um app em developer.spotify.com
   com retorno `http://127.0.0.1:8888/callback`. Login em `http://<IP da placa>` (PKCE; expira em ~6 meses).
-- Enquanto o Spotify toca, o Peemo danca e mostra a faixa (consulta a cada 5 s).
+- O Spotify so e consultado com a tela MUSICA aberta (a cada 3 s); enquanto ela esta aberta e algo toca, o Peemo danca. Fora dela a conexao fica fechada para sobrar memoria.
 - **IA sem o Sender**: `peemo-mini/` envia o que o Claude Code e o Cursor fazem (Wi-Fi `/ai` ou USB `@AI|...`); botao IA no menu.
 
 - **FOCO (Pomodoro)**: foco, pausa e pausa longa a cada quatro (padrao 25/5/15), ajustaveis em AJUSTAR; AUTO inicia a fase seguinte sozinha. O tempo restante fica ao lado do icone de menu. CLIMA > TELA mostra/esconde o tempo na tela inicial; AVISOS > NOITE liga/desliga o silencio das 23h as 7h.
 - **CLIMA**: agora e os proximos dias (open-meteo, Assis-SP).
 - **AVISOS**: agua e pausa (desligado, 30, 45, 60 ou 90 min) e frases aleatorias. Sem avisos das 23h as 7h.
 - **FOTOS**: fotos da memoria da placa (~6) e do cartao SD (pasta /fotos, FAT32), em pixels crus RGB565 320x240 (150 KB cada). Envio e exclusao em http://<IP da placa>/fotos, escolhendo placa ou cartao (sem senha, so na rede local). Na foto: esquerda/direita troca, meio sai. QUADRO mostra uma foto com moldura na tela inicial a cada 5/15/30/60 min, por 20 s (nao das 23h as 7h); um toque fecha. MOLD (canto superior) liga/desliga a moldura tambem na galeria.
+- **CHAT**: perguntas para uma IA na nuvem pelo teclado na tela ou por http://<IP da placa>/chat, sem precisar do notebook. Padrao: Groq (openai/gpt-oss-20b), gratis com limite diario (chave em console.groq.com). Opcional: Claude Haiku 5.5 (console.anthropic.com, pago por uso). O Gemini foi testado e nao funciona nesta placa: o core 4.0.0 nao valida cadeias de certificado ECC (Google, Groq, Anthropic), so RSA. Por isso o Groq vai com setInsecure (cifrado, sem verificar o certificado), por escolha do usuario; o Claude fica com a raiz GlobalSign embutida e, pelo mesmo motivo, provavelmente tambem falha. As chaves sao gravadas nessa pagina e ficam so na placa. Respostas curtas em portugues; a ultima pergunta vai junto para dar contexto.
