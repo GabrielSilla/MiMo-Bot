@@ -115,10 +115,10 @@ public:
         prefs.end();
     }
 
-    // Todo loop(). Com PC conectado quem manda hora/clima/frases e o Sender.
+    // Todo loop(). Hora e clima seguem da placa mesmo com o PC conectado (o
+    // Sender podia apaga-los); frases e lembretes ficam com o Sender.
     // `focus`: Pomodoro contando (ele ja cuida das pausas); `quiet`: sem frases.
     void update(Personality& personality, unsigned long now, bool pcConnected, bool idle, bool focus, bool quiet) {
-        if (pcConnected) { _lastSyncAt = 0; return; }
         if (_lastSyncAt == 0 || now - _lastSyncAt >= 2000) {
             _lastSyncAt = now | 1;
             struct tm t;
@@ -139,7 +139,7 @@ public:
             _messageAt = 0;
             personality.onMessageCommand("", now);
         }
-        if (!idle || _night) return;
+        if (pcConnected || !idle || _night) return;
         if (focus) _lastBreakAt = now;
         bool water = _waterMin && now - _lastWaterAt >= _waterMin * 60000UL;
         bool pause = _pauseMin && now - _lastBreakAt >= _pauseMin * 60000UL;

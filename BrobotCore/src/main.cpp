@@ -249,6 +249,7 @@ portalState.message = "Acesse a rede Peemo-Setup. http://192.168.4.1 para config
     cydGallery.begin();
     cydExtras.gallery = &cydGallery;
     cydSpotify.gallery = &cydGallery;
+    cydGallery.quietNet = [](bool on) { return cydSpotify.quiet(on); };
     cydExtras.focus = &cydFocus;
     cydExtras.standalone = &cydStandalone;
     cydSpotify.begin();
@@ -368,6 +369,11 @@ void loop() {
     cydExtras.updateGames(pongGame, rpgBattle, now, display.cydTouched(), display.cydTouchX());
     if (cydFocus.update(personality, now, cydActive)) { cydExtras.closeMenu(); cydGallery.close(); }
     if (!cydActive) cydGallery.close();
+    // Quadro: foto com moldura de tempos em tempos, so com a tela principal livre;
+    // um aviso ou a IA trabalhando tiram a foto da frente.
+    bool homeBusy = cydExtras.menuOpen() || cydDev.showing() || personality.currentState().isNotification;
+    if (cydGallery.framed() && homeBusy) cydGallery.close();
+    cydGallery.updateFrame(now, cydActive && !homeBusy);
     cydStandalone.update(personality, now, pcConnected, cydActive && !cydExtras.menuOpen(),
                          cydFocus.running(), cydFocus.focusing() || cydDev.showing());
     cydSpotify.setActive(cydExtras.musicOpen());

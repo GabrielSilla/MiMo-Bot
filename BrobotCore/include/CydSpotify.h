@@ -47,7 +47,20 @@ public:
         _refresh = p.getString("refresh", "");
         p.end();
         _info.linked = _refresh.length() > 0;
-        xTaskCreatePinnedToCore(taskEntry, "spotify", 12288, this, 1, nullptr, 0);
+        xTaskCreatePinnedToCore(taskEntry, "spotify", 12288, this, 1, &_task, 0);
+    }
+
+    // Fecha a conexao com o Spotify (~40 KB) e para de consultar, para sobrar
+    // memoria (fotos do cartao). Retorna true quando ja esta fechada; de outra
+    // task, o pedido vale no proximo giro da task do Spotify.
+    bool quiet(bool on) {
+        _hold = on;
+        if (!on) return true;
+        if (xTaskGetCurrentTaskHandle() == _task) {  // pela pagina web: mesma task
+            if (_apiClient) _apiClient->stop();
+            _held = true;
+        }
+        return _held;
     }
 
     // Chamar todo loop(): enquanto algo toca, o Peemo danca (mesma porta do
@@ -85,7 +98,8 @@ private:
 
     portMUX_TYPE _mux = portMUX_INITIALIZER_UNLOCKED;
     CydSpotifyInfo _info;
-    volatile bool _active = false;
+    volatile bool _active = false, _hold = false, _held = false;
+    TaskHandle_t _task = nullptr;
     volatile Command _command = NONE;
     bool _dancing = false;
     char _song[120] = "";
@@ -119,6 +133,11 @@ private:
             }
             if (!serving) { startServer(); serving = true; }
             _server->handleClient();
+            if (_hold) {  // fotos usando a memoria: conexao fechada, sem consultas
+                if (!_held) { _apiClient->stop(); _held = true; }
+                continue;
+            }
+            _held = false;
 
             if (!_active) {
                 wasActive = false;

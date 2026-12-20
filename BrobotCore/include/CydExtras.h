@@ -135,6 +135,7 @@ public:
                     else if (_menuPage == PAGE_FOCUSCFG && focus) focus->toggleAuto();
                     else if (_menuPage == PAGE_WEATHER && standalone) standalone->toggleShowWeather();
                     else if (_menuPage == PAGE_REMIND && standalone) standalone->toggleNightQuiet();
+                    else if (_menuPage == PAGE_PHOTOS && gallery) gallery->toggleGalleryFrame();
                     return true;
                 }
                 if (ly < NET_BTN_Y - 4) return true;
@@ -144,6 +145,7 @@ public:
                     else if (_menuPage == PAGE_PHOTOS && gallery) {
                         if (i == 0) { gallery->open(); if (gallery->viewing()) _menuOpen = false; }
                         else if (i == 1) gallery->cycleAuto();
+                        else gallery->cycleFrame();
                     } else if (_menuPage == PAGE_FOCUSCFG && focus) {
                         if (i == 0) focus->cycleFocus();
                         else if (i == 1) focus->cycleShort();
@@ -379,18 +381,25 @@ private:
         if (!gallery) return;
         char line[27];
         d.drawText("FOTOS", 6, 3, r, g, b);
-        int n = gallery->count();
-        if (n < 0) d.drawText("Memoria indisponivel.", 3, 20, 255, 90, 90);
-        else { snprintf(line, sizeof(line), "Guardadas: %d", n); d.drawText(line, 3, 20, 255, 255, 255); }
-        d.drawText("Envie pelo navegador:", 3, 34, 150, 150, 150);
+        topButton(d, gallery->galleryFrame() ? "MOLD SIM" : "MOLD NAO", r, g, b);
+        if (gallery->count() < 0) d.drawText("Memoria indisponivel.", 3, 17, 255, 90, 90);
+        else {
+            if (gallery->cardFound()) snprintf(line, sizeof(line), "Placa %d  Cartao %d", gallery->boardCount(), gallery->cardCount());
+            else snprintf(line, sizeof(line), "Placa %d  Cartao: sem", gallery->boardCount());
+            d.drawText(line, 3, 17, 255, 255, 255);
+        }
         if (WiFi.status() == WL_CONNECTED) snprintf(line, sizeof(line), "%s/fotos", WiFi.localIP().toString().c_str());
         else snprintf(line, sizeof(line), "(sem Wi-Fi)");
-        d.drawText(line, 3, 45, r, g, b);
-        if (gallery->autoSeconds()) snprintf(line, sizeof(line), "Passa a cada %d s", gallery->autoSeconds());
-        else snprintf(line, sizeof(line), "Passa so no toque");
-        d.drawText(line, 3, 60, 255, 255, 255);
-        d.drawText("Na foto: meio sai.", 3, 74, 150, 150, 150);
-        const char* labels[4] = {"VER", "AUTO", "", "VOLTAR"};
+        d.drawText(line, 3, 29, r, g, b);
+        if (gallery->autoSeconds()) snprintf(line, sizeof(line), "Auto: a cada %d s", gallery->autoSeconds());
+        else snprintf(line, sizeof(line), "Auto: so no toque");
+        d.drawText(line, 3, 44, 255, 255, 255);
+        if (gallery->frameMinutes()) snprintf(line, sizeof(line), "Quadro: a cada %d min", gallery->frameMinutes());
+        else snprintf(line, sizeof(line), "Quadro: desligado");
+        d.drawText(line, 3, 56, 255, 255, 255);
+        d.drawText("Quadro: foto com moldura", 3, 70, 150, 150, 150);
+        d.drawText("na tela inicial.", 3, 79, 150, 150, 150);
+        const char* labels[4] = {"VER", "AUTO", "QUADRO", "VOLTAR"};
         renderRow(d, labels, r, g, b);
     }
 
