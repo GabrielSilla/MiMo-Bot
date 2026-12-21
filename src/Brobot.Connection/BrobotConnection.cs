@@ -292,7 +292,10 @@ public sealed class BrobotConnection : IDisposable
             ReadTimeout = 500,
             WriteTimeout = 1000,
             Encoding = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false),
-            DtrEnable = true,
+            // A CH340 bridge (ESP32 CYD) wires DTR/RTS to the chip's EN/IO0:
+            // both stay low there, or a reset would boot into the bootloader.
+            DtrEnable = !PeemoUsbPorts.IsUartBridge(portName),
+            RtsEnable = false,
         };
         try
         {

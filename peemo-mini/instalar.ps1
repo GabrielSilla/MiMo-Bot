@@ -74,7 +74,7 @@ if (Test-Path (Split-Path $cursor)) {
     $config = Read-Json $cursor
     if (-not $config.version) { $config | Add-Member -NotePropertyName version -NotePropertyValue 1 -Force }
     # So eventos que observam: os de permissao poderiam bloquear a IA.
-    Update-Hooks $config @('sessionStart', 'beforeSubmitPrompt', 'postToolUse', 'postToolUseFailure', 'stop', 'sessionEnd') {
+    Update-Hooks $config @('sessionStart', 'beforeSubmitPrompt', 'postToolUse', 'postToolUseFailure', 'afterAgentResponse', 'stop', 'sessionEnd') {
         [pscustomobject]@{ command = (Get-Command-Line 'cursor'); timeout = 10 }
     }
     Write-Json $cursor $config
@@ -82,10 +82,11 @@ if (Test-Path (Split-Path $cursor)) {
 } else { Write-Host 'Cursor nao encontrado neste usuario.' }
 
 if ($Desinstalar) {
-    if (Test-Path $destino) { Remove-Item (Join-Path $destino 'peemo-hook.ps1'), (Join-Path $destino 'config.json') -ErrorAction SilentlyContinue }
+    if (Test-Path $destino) { Remove-Item (Join-Path $destino 'peemo-hook.ps1'), (Join-Path $destino 'config.json'), (Join-Path $destino 'peemo.log') -ErrorAction SilentlyContinue }
     Write-Host 'Peemo removido.'
 } elseif (-not $SemTeste) {
     & powershell -NoProfile -ExecutionPolicy Bypass -File $hook -Teste 'Peemo conectado!'
     if ($LASTEXITCODE -eq 0) { Write-Host 'Teste enviado: olhe a tela do Peemo.' }
-    else { Write-Host 'Nao consegui falar com o Peemo. Confira o IP ou o cabo e rode de novo.' }
+    else { Write-Host 'Nao consegui falar com o Peemo. Confira o IP (menu REDE) ou o cabo e rode de novo.' }
+    Write-Host "Registro do que a IA mandou: $(Join-Path $destino 'peemo.log')"
 }

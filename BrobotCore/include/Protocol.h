@@ -68,7 +68,13 @@ public:
         return seen;
     }
 
+    // CHAT <PART text|END|ERR text>: the PC app's answer to a chat question
+    // the board sent it (CYD only, see CydChat.h). Protocol only forwards
+    // the arguments; nothing is registered on other boards, so it's ignored.
+    void setChatHandler(void (*handler)(const char* args)) { _chatHandler = handler; }
+
 private:
+    void (*_chatHandler)(const char* args) = nullptr;
     // Must comfortably fit "MSG " + the longest message Personality accepts.
     static constexpr size_t LINE_CAPACITY = 264;
     // If a gap this long passes without a completed line, whatever partial

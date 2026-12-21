@@ -62,6 +62,7 @@ public partial class MainWindow : Window
     private const long ConnectionLogMaxBytes = 128 * 1024;
 
     private readonly BrobotConnection _connection;
+    private readonly PeemoChat _chat;
     private Forms.NotifyIcon? _trayIcon;
 
     private readonly AchievementMonitor _achievements;
@@ -403,6 +404,10 @@ public partial class MainWindow : Window
         // thread directly instead of waiting for the UI thread (see
         // BrobotConnection.LineReceived).
         _connection.LineReceived += OnRawLine;
+        // CHAT da placa CYD: a pergunta vem da placa e a IA e chamada daqui
+        // (a placa nao consegue abrir essas conexoes seguras), ver PeemoChat.
+        _chat = new PeemoChat(_connection, LogAiEvent);
+        _connection.LineReceived += _chat.OnLine;
 
         SetupTrayIcon();
         Closing += MainWindow_Closing;

@@ -128,7 +128,6 @@ private:
         _api->setReuse(true);
         for (;;) {
             vTaskDelay(pdMS_TO_TICKS(30));
-            if (chat) chat->service();  // pergunta do CHAT pendente (HTTPS nesta task)
             if (WiFi.status() != WL_CONNECTED) {
                 if (_active) setError("Sem Wi-Fi");
                 stopped();
@@ -450,7 +449,8 @@ private:
                     : "<p>O Spotify recusou. Confira o Client ID e tente de novo.</p>" + startForm());
         });
         _server->on("/ai", HTTP_GET, [this]() {
-            if (dev) dev->push(_server->arg("s").c_str(), _server->arg("k").c_str(), _server->arg("t").c_str());
+            if (dev) dev->push(_server->arg("s").c_str(), _server->arg("k").c_str(), _server->arg("t").c_str(),
+                               _server->arg("p").c_str());
             _server->send(200, "text/plain", "ok");
         });
         _server->begin();

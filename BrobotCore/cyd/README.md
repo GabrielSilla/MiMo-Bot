@@ -22,9 +22,13 @@ para o painel é diferente.
 .\cyd\build-cyd.ps1 -Porta COM4    # compila e envia
 ```
 
-Precisa de: Arduino IDE/arduino-cli, core `esp32:esp32`, bibliotecas
-`Adafruit GFX Library` e `LovyanGFX` (o script instala as que faltarem) e o
-driver CH340 para a porta COM.
+Em outro computador basta ter o **Arduino IDE 2** (`winget install ArduinoSA.IDE.stable` ou o instalador
+do site) ou só o **arduino-cli** (`winget install ArduinoSA.CLI`), além do driver CH340 para a porta COM
+(o Windows 11 costuma instalar sozinho). O script acha o arduino-cli no PATH, dentro do Arduino IDE
+(winget, instalação por usuário ou em Arquivos de Programas), na variável `ARDUINO_CLI` ou em
+`-Cli <caminho>`. Na primeira vez ele instala o core `esp32:esp32` **4.0.0** e as bibliotecas
+`Adafruit GFX Library` 2.0.1 e `LovyanGFX` 1.3.1, as versões testadas. Se já houver outras versões,
+ele só avisa e não troca. A porta COM pode ter outro número; veja no Gerenciador de Dispositivos.
 
 ## Armadilhas já encontradas
 
@@ -71,10 +75,35 @@ driver CH340 para a porta COM.
 - **MUSICA (Spotify)**: controle pela Web API, sem PC. Exige Premium e um app em developer.spotify.com
   com retorno `http://127.0.0.1:8888/callback`. Login em `http://<IP da placa>` (PKCE; expira em ~6 meses).
 - O Spotify so e consultado com a tela MUSICA aberta (a cada 3 s); enquanto ela esta aberta e algo toca, o Peemo danca. Fora dela a conexao fica fechada para sobrar memoria.
-- **IA sem o Sender**: `peemo-mini/` envia o que o Claude Code e o Cursor fazem (Wi-Fi `/ai` ou USB `@AI|...`); botao IA no menu.
+- **IA sem o Sender**: `peemo-mini/` envia o que o Claude Code e o Cursor fazem (Wi-Fi `/ai?s=&k=&t=&p=` ou USB `@AI|origem|tipo|texto|projeto`), com o nome da pasta do projeto e o começo da resposta da IA (`afterAgentResponse` do Cursor, `last_assistant_message` do Claude Code). A tela mostra "Projeto: texto". O botão IA do menu abre a página **IA**: registro das últimas 16 atividades (uma linha viva por projeto enquanto trabalha, uma por fala/fim/erro/pedido), SOBE/DESCE/LIMPAR, toque num item para ler inteiro, e o botão do canto liga/desliga a IA na tela inicial.
 
 - **FOCO (Pomodoro)**: foco, pausa e pausa longa a cada quatro (padrao 25/5/15), ajustaveis em AJUSTAR; AUTO inicia a fase seguinte sozinha. O tempo restante fica ao lado do icone de menu. CLIMA > TELA mostra/esconde o tempo na tela inicial; AVISOS > NOITE liga/desliga o silencio das 23h as 7h.
 - **CLIMA**: agora e os proximos dias (open-meteo, Assis-SP).
 - **AVISOS**: agua e pausa (desligado, 30, 45, 60 ou 90 min) e frases aleatorias. Sem avisos das 23h as 7h.
 - **FOTOS**: fotos da memoria da placa (~6) e do cartao SD (pasta /fotos, FAT32), em pixels crus RGB565 320x240 (150 KB cada). Envio e exclusao em http://<IP da placa>/fotos, escolhendo placa ou cartao (sem senha, so na rede local). Na foto: esquerda/direita troca, meio sai. QUADRO mostra uma foto com moldura na tela inicial a cada 5/15/30/60 min, por 20 s (nao das 23h as 7h); um toque fecha. MOLD (canto superior) liga/desliga a moldura tambem na galeria.
 - **CHAT**: perguntas para uma IA na nuvem pelo teclado na tela ou por http://<IP da placa>/chat, sem precisar do notebook. Padrao: Groq (openai/gpt-oss-20b), gratis com limite diario (chave em console.groq.com). Opcional: Claude Haiku 5.5 (console.anthropic.com, pago por uso). O Gemini foi testado e nao funciona nesta placa: o core 4.0.0 nao valida cadeias de certificado ECC (Google, Groq, Anthropic), so RSA. Por isso o Groq vai com setInsecure (cifrado, sem verificar o certificado), por escolha do usuario; o Claude fica com a raiz GlobalSign embutida e, pelo mesmo motivo, provavelmente tambem falha. As chaves sao gravadas nessa pagina e ficam so na placa. Respostas curtas em portugues; a ultima pergunta vai junto para dar contexto.
+- **Tema GATINHO = Biruta em 320x240** (`include/CydCat.h`): a tela inicial do tema é desenhada na resolução real do painel,
+  em 4 faixas de 320x64 sobre a memória do canvas (sem RAM extra). As artes de `cyd/art/` viram imagens fixas da tela
+  inteira (`include/CydBirutaArt.h`, ~1 MB de flash) e por cima o firmware anima olhos (piscar, olhar em volta,
+  olhos felizes/fechados/tristes/X), brilhos, ícones de atividade, clima, relógio grande no centro, **5 corações = bateria
+  social** (ficam cinza ao longo do dia: 5 até 12h, 4 até 16h, 3 até 19h, 2 até 22h, 1 pulsando de madrugada), botão de
+  menu em pílula e balão de fala com fonte lisa (Open Sans, com acentos).
+  - **Fundo pelo clima e pela hora**: cenários sem a gata (`fundo_*.jpeg`) com a Biruta recortada de `biruta.jpeg` por
+    cima: de dia (6h às 18h) `fundo_sol` ou, com chuva/tempestade, `fundo_chuva`; de noite `fundo_noite` (com estrelinhas
+    piscando no céu) ou `fundo_noite_chuva` (à noite a gata fica um pouco mais escura e azulada). Com chuva, riscos animados
+    caem em volta da gata (nunca por cima dela). O cenário quadrado é esticado só nas bordas; a gata fica sempre no mesmo lugar.
+  - **Expressões em arte**: HAPPY (o "Hihi!" do toque) e ACHIEVEMENT usam `biruta_muito_feliz`; ANGRY usa `biruta_brava`
+    (com os bufinhos); SLEEPING usa `biruta_dormindo` (sem o Zzz da arte: o firmware anima o dele). Boca fechada = `biruta_boca_fechada`; falando, a boca passa por fechada, meio aberta
+    (`biruta_boca_meio_aberta`) e aberta (a da `biruta.jpeg`). Brava fala sem abrir a boca.
+  - **Menu com orelhinhas**: no tema GATINHO as páginas do menu são gravadas (`CydMenuRecorder`) e redesenhadas em
+    320x240 por `include/CydCatMenu.h`: fundo azul-marinho, botões de vidro com orelhinhas de gato, textos com acentos e
+    título com ícone de gatinho. Os botões ficam onde o toque espera; só redesenha quando a página muda.
+  Notificações, jogos e fotos continuam no desenho normal. Os outros temas não mudaram.
+- **Regerar a arte/fonte** (PowerShell, nada a instalar): `.\cyd\tools\gera-biruta.ps1` (recorta a gata do fundo preto,
+  monta os 4 fundos, pálpebras e os remendos das expressões/bocas; prévias em `cyd\build\previa-*.png`) e
+  `.\cyd\tools\gera-fonte.ps1` (`include/CydBirutaFont.h`, a partir de `cyd/art/open-sans-600.woff`, Apache 2.0).
+  Artes novas precisam da gata exatamente na mesma pose e posição da `biruta.jpeg` (1600x1600, fundo preto).
+- **Captura da tela pela USB**: `.\cyd\tools\captura.ps1 -Porta COM4 [-Comandos 'FACE HAPPY','MSG Oi']` manda `@SHOT` e
+  salva a próxima tela do tema GATINHO (tela inicial ou menu) em PNG (`cyd\build\captura.png`). A placa manda linha a linha com cabeçalho; linhas atingidas por logs de outras tasks são pedidas de novo (se a tela mudou, ficam pretas com aviso). `@TAP x y` simula um
+  toque de 150 ms em (x, y) da tela 320x240 (por exemplo `@TAP 160 223` abre o menu). `@ART n` fixa o cenário (0 noite,
+  1 sol, 2 chuva, 3 noite de chuva) para conferir sem esperar a hora ou o clima; `@ART -1` (ou reiniciar) volta ao automático.

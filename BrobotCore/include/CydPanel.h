@@ -93,6 +93,18 @@ public:
         _gfx.pushImage(x, y, w, 1, reinterpret_cast<const lgfx::rgb565_t*>(pixels));
     }
 
+    // Mesmo formato de pushRow, um bloco w x h (tema GATINHO em 320x240, ver CydCat.h).
+    void pushRect(int x, int y, int w, int h, const uint16_t* pixels) {
+        _gfx.pushImage(x, y, w, h, reinterpret_cast<const lgfx::rgb565_t*>(pixels));
+    }
+
+    // Faixas laterais que o canvas ampliado (300 px de largura) nao cobre: depois de
+    // uma tela em 320x240 elas ficariam com sobras dela.
+    void clearSides() {
+        _gfx.fillRect(0, 0, (WIDTH - 300) / 2, HEIGHT, 0);
+        _gfx.fillRect(WIDTH - (WIDTH - 300) / 2, 0, (WIDTH - 300) / 2, HEIGHT, 0);
+    }
+
 private:
     unsigned long _lastTouchPollAt = 0;
     bool _touchedCached = false;

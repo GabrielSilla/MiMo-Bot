@@ -60,6 +60,12 @@ public:
     int cydTouchX() { return _tft.touchX(); }
     int cydTouchY() { return _tft.touchY(); }
     void cydSetBrightness(int percent) { _tft.setBrightness(percent); }
+    // Tema GATINHO (CydCat.h) desenha direto em 320x240, em faixas, usando a memoria
+    // do canvas (160x128x2 = 40960 bytes = 320x64 pixels) enquanto o canvas nao e usado.
+    uint16_t* cydBandBuffer() { return _canvas->getBuffer(); }
+    static constexpr int CYD_BAND_ROWS = LOGICAL_WIDTH * LOGICAL_HEIGHT / 320;
+    void cydPushRect(int x, int y, int w, int h, const uint16_t* px) { _tft.pushRect(x, y, w, h, px); }
+    void cydClearSides() { _tft.clearSides(); }
 #endif
 
     // Writes one row of pre-converted RGB565 pixel data (host byte order,

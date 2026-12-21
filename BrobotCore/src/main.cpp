@@ -79,6 +79,11 @@ void startProtocolServer() {
 void enterUsbMode(unsigned long now) {
     usbActive = true;
     lastUsbPingAt = now;
+#if BROBOT_CYD
+    // A CYD vive do proprio Wi-Fi (clima, Spotify, paginas, fotos): com o
+    // Sender no cabo USB, o Wi-Fi continua ligado; so o canal muda.
+    return;
+#endif
     wifiRestoring = false;
     if (protocolClient) {
         protocolClient.stop();
@@ -92,6 +97,9 @@ void enterUsbMode(unsigned long now) {
 
 void leaveUsbMode() {
     usbActive = false;
+#if BROBOT_CYD
+    return;  // o Wi-Fi nunca foi desligado (ver enterUsbMode)
+#endif
     if (!wifiWasUp) {
         ESP.restart();
     }
@@ -142,7 +150,7 @@ bool lastSoundEnabled = true;
 // Shared by both the ESP32 (pcConnected) and non-ESP32 render paths below —
 // factored out so the expression-change/sound-trigger logic only lives in
 // one place instead of being duplicated per platform.
-void renderPersonalityFrame(unsigned long now) {
+FaceState personalityFrameState(unsigned long now) {
     FaceState state = personality.currentState();
     bool soundEnabled = deviceSettings.soundEnabled();
     if (!soundEnabled) {
@@ -152,8 +160,66 @@ void renderPersonalityFrame(unsigned long now) {
     }
     lastSoundExpression = state.expression;
     lastSoundEnabled = soundEnabled;
-    Face::render(display, state);
+    return state;
 }
+
+void renderPersonalityFrame(unsigned long now) {
+    Face::render(display, personalityFrameState(now));
+}
+
+#if BROBOT_CYD
+// Tema GATINHO: a Biruta em 320x240 (CydCat.h), direto no painel, sem o canvas.
+#include "CydCat.h"
+#include "CydCatMenu.h"
+// Captura ("@SHOT"): cada linha sai como 0xA5, y (2 bytes) e os 320 pixels. Outras
+// tasks (rede, Spotify) escrevem logs na mesma serial no meio do envio; com o
+// cabecalho, o captura.ps1 joga fora so as linhas atingidas e pede de novo.
+void cydShotRows(int y, int h, const uint16_t* px) {
+    for (int r = 0; r < h; r++) {
+        uint8_t hdr[3] = {0xA5, (uint8_t)((y + r) & 0xFF), (uint8_t)((y + r) >> 8)};
+        usbLink.write(hdr, 3);
+        usbLink.write(reinterpret_cast<const uint8_t*>(px + r * 320), 640);
+    }
+}
+CydCat cydCat;
+bool cydLastFrameHiRes = false;
+// Menu no tema GATINHO: as paginas gravadas (CydMenuRecorder) e redesenhadas em
+// 320x240 com botoes de orelhinha (CydCatMenu.h).
+CydMenuRecorder cydMenuRec;
+CydCatMenu cydCatMenu;
+bool cydLastFrameMenu = false;
+
+void presentCatMenu(ClassicColor color, bool force) {
+    uint8_t r, g, b;
+    cydThemeColor(color, r, g, b);
+    bool shot = cydDev.takeShotRequest();
+    if (shot) usbLink.print("@SHOT 320 240\n");
+    cydCatMenu.render(cydMenuRec, r, g, b, force || shot, display.cydBandBuffer(), ST7735PhysicalDisplay::CYD_BAND_ROWS,
+                      [&](int y, int h, const uint16_t* px) {
+                          display.cydPushRect(0, y, 320, h, px);
+                          if (shot) cydShotRows(y, h, px);
+                      });
+    if (shot) cydExtras.menuKeepAlive(millis());
+}
+
+void presentCatFrame(const FaceState& face) {
+    CydCat::Extras extras;
+    cydThemeColor(face.classicColor, extras.accentR, extras.accentG, extras.accentB);
+    extras.forceArt = cydDev.forcedArt();
+    char focusText[8];
+    if (cydFocus.started()) {
+        cydFocus.clock(millis(), focusText, sizeof(focusText));
+        extras.focusClock = focusText;
+    }
+    bool shot = cydDev.takeShotRequest();
+    if (shot) usbLink.print("@SHOT 320 240\n");
+    cydCat.render(face, extras, display.cydBandBuffer(), ST7735PhysicalDisplay::CYD_BAND_ROWS,
+                  [&](int y, int h, const uint16_t* px) {
+                      display.cydPushRect(0, y, 320, h, px);
+                      if (shot) cydShotRows(y, h, px);
+                  });
+}
+#endif
 
 void setup() {
 #if defined(ESP32)
@@ -208,7 +274,8 @@ portalState.message = "Acesse a rede Peemo-Setup. http://192.168.4.1 para config
         // ~25s on networks, or sitting in the portal, before it can talk to
         // Peemo. The bytes stay buffered for loop() to read.
 #if BROBOT_CYD
-        if (usbLink.peek() == '@') { while (usbLink.available() > 0) usbLink.read(); }
+        // A CYD sempre conecta o Wi-Fi, mesmo com o Sender no cabo USB.
+        return false;
 #endif
         return usbLink.available() > 0;
     });
@@ -251,8 +318,8 @@ portalState.message = "Acesse a rede Peemo-Setup. http://192.168.4.1 para config
     cydExtras.gallery = &cydGallery;
     cydSpotify.gallery = &cydGallery;
     cydGallery.quietNet = [](bool on) { return cydSpotify.quiet(on); };
-    cydChat.quietNet = [](bool on) { return cydSpotify.quiet(on); };
     cydChat.begin();
+    protocol.setChatHandler([](const char* args) { cydChat.onLine(args); });  // respostas do Sender
     cydExtras.chat = &cydChat;
     cydSpotify.chat = &cydChat;
     cydExtras.focus = &cydFocus;
@@ -368,10 +435,12 @@ void loop() {
     // e fora de Pong/RPG/STREAM (que tomam a tela inteira).
     bool cydActive = !pongGame.isActive() && !rpgBattle.isActive() && !streamMode.isActive();
     bool cydTouchNow = display.cydTouched();
-    bool inGallery = cydGallery.update(now, cydTouchNow, display.cydTouchX());  // fotos em tela cheia
-    bool menuConsumed = inGallery || cydExtras.updateMenu(personality, deviceSettings, pongGame, rpgBattle, now, cydActive, cydTouchNow, display.cydTouchX(), display.cydTouchY());
+    int cydTouchX = display.cydTouchX(), cydTouchY = display.cydTouchY();
+    cydDev.fakeTouch(now, cydTouchNow, cydTouchX, cydTouchY);  // "@TAP x y" pela USB
+    bool inGallery = cydGallery.update(now, cydTouchNow, cydTouchX);  // fotos em tela cheia
+    bool menuConsumed = inGallery || cydExtras.updateMenu(personality, deviceSettings, pongGame, rpgBattle, now, cydActive, cydTouchNow, cydTouchX, cydTouchY);
     cydExtras.update(personality, now, cydActive && !menuConsumed, cydActive && !menuConsumed && cydTouchNow);
-    cydExtras.updateGames(pongGame, rpgBattle, now, display.cydTouched(), display.cydTouchX());
+    cydExtras.updateGames(pongGame, rpgBattle, now, cydTouchNow, cydTouchX);
     if (cydFocus.update(personality, now, cydActive)) { cydExtras.closeMenu(); cydGallery.close(); }
     if (!cydActive) cydGallery.close();
     // Quadro: foto com moldura de tempos em tempos, so com a tela principal livre;
@@ -381,6 +450,12 @@ void loop() {
     cydGallery.updateFrame(now, cydActive && !homeBusy);
     cydStandalone.update(personality, now, pcConnected, cydActive && !cydExtras.menuOpen(),
                          cydFocus.running(), cydFocus.focusing() || cydDev.showing());
+    // CHAT: a pergunta vai para o Peemo Sender, que pergunta a IA (CydChat.h).
+    cydChat.update(pcConnected, now);
+    {
+        String chatLine;
+        if (pcConnected && cydChat.takeOutgoing(chatLine)) hostStream.println(chatLine);
+    }
     cydSpotify.setActive(cydExtras.musicOpen());
     cydSpotify.dance(personality, now);
     cydDev.apply(personality, now);
@@ -477,6 +552,12 @@ void loop() {
         if (!streamActive || streamMode.consumeNeedsCanvasClear()) {
             display.clear(0, 0, 0);
         }
+#if BROBOT_CYD
+        // Preenchido abaixo quando a tela inicial do tema GATINHO vai em 320x240.
+        bool catFrame = false;
+        bool catMenu = false;
+        FaceState catState;
+#endif
 
         if (pongGame.isActive()) {
             // Exclusive, same bypass shape as the branches below: a round
@@ -487,7 +568,17 @@ void loop() {
             rpgBattle.render(display, now);
 #if BROBOT_CYD
         } else if (cydExtras.menuOpen()) {
-            cydExtras.renderMenu(display, deviceSettings, cydStandalone.info(), cydSpotify.info(), personality.currentState().classicColor);
+            FaceState menuState = personality.currentState();
+            if (menuState.theme == Theme::CAT) {
+                cydMenuRec.reset();
+                cydExtras.aiCols = 32;  // fonte lisa: cabe mais que a 6x8
+                cydExtras.renderMenu(cydMenuRec, deviceSettings, cydStandalone.info(), cydSpotify.info(), menuState.classicColor);
+                cydExtras.aiCols = 26;
+                catMenu = true;
+                catState = menuState;
+            } else {
+                cydExtras.renderMenu(display, deviceSettings, cydStandalone.info(), cydSpotify.info(), menuState.classicColor);
+            }
 #endif
         } else if (streamActive) {
             // No-op: rows were already pushed straight into the canvas by
@@ -521,18 +612,44 @@ void loop() {
                 renderPersonalityFrame(now);
             }
 #else
-            renderPersonalityFrame(now);
 #if BROBOT_CYD
-            cydExtras.renderMenuIcon(display, personality.currentState().classicColor);
+            FaceState face = personalityFrameState(now);
+            if (CydCat::handles(face)) {
+                catFrame = true;
+                catState = face;
+            } else {
+                Face::render(display, face);
+                cydExtras.renderMenuIcon(display, face.classicColor);
+            }
+#else
+            renderPersonalityFrame(now);
 #endif
 #endif
         }
 #if BROBOT_CYD
-        if (cydGallery.takeClosed()) display.cydClearPanel();
-        if (cydGallery.viewing()) cydGallery.draw(now, [](int y, const uint16_t* px) { display.cydPhotoRow(y, px); },
-                                                  []() { display.cydMessage("Foto nao suportada"); });
-        else
-#endif
+        bool panelCleared = cydGallery.takeClosed();
+        if (panelCleared) display.cydClearPanel();
+        bool wasMenu = cydLastFrameMenu;
+        cydLastFrameMenu = false;
+        if (cydGallery.viewing()) {
+            cydGallery.draw(now, [](int y, const uint16_t* px) { display.cydPhotoRow(y, px); },
+                            []() { display.cydMessage("Foto nao suportada"); });
+            cydLastFrameHiRes = false;
+        } else if (catMenu) {
+            // So redesenha quando a pagina muda (ou quando outra tela estava no painel).
+            presentCatMenu(catState.classicColor, !wasMenu || panelCleared);
+            cydLastFrameHiRes = true;
+            cydLastFrameMenu = true;
+        } else if (catFrame) {
+            presentCatFrame(catState);
+            cydLastFrameHiRes = true;
+        } else {
+            if (cydLastFrameHiRes) display.cydClearSides();
+            cydLastFrameHiRes = false;
+            display.present();
+        }
+#else
         display.present();
+#endif
     }
 }

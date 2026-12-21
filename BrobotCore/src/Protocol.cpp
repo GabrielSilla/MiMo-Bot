@@ -259,6 +259,8 @@ void Protocol::dispatch(Stream& serial, char* line, unsigned long now) {
         if (strcmp(args, "USB") == 0) {
             _hostUsbPing = true;
         }
+    } else if (commandLength == 4 && strncmp(line, "CHAT", 4) == 0) {
+        if (_chatHandler) _chatHandler(args);
     } else if (commandLength == 4 && strncmp(line, "PING", 4) == 0) {
         // The only command Core answers. Exists so a PC app sweeping the
         // local network for Peemo's (DHCP-assigned, therefore moving) IP can

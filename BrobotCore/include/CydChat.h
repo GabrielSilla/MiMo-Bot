@@ -1,36 +1,31 @@
 #pragma once
 
-// CHAT: perguntas para uma IA na nuvem, direto da placa (sem o notebook).
-// Duas opcoes, escolhidas na pagina /chat:
-//  - Groq (modelo aberto openai/gpt-oss-20b), com plano gratuito: o padrao.
-//    (O Gemini do Google foi tentado e nao funcionou nesta placa: a conexao
-//    segura com os servidores do Google falha por memoria ou trava.)
-//  - Claude da Anthropic (Claude Haiku 5.5), pago por uso.
-// Nada roda na placa alem da tela: a pergunta vai por HTTPS e a resposta
-// volta curta, em texto simples. As chaves ficam so na placa (Preferences
-// "chat"), gravadas pela pagina http://<placa>/chat; a placa nunca mostra uma
-// chave inteira.
+// CHAT: perguntas para uma IA na nuvem, com o teclado na tela.
 //
-// Tela (menu > CHAT): teclado na tela para digitar; ENVIAR manda; a resposta
-// aparece com rolagem. A pagina /chat tambem deixa perguntar pelo celular.
-// Enquanto pergunta, a conexao do Spotify fica fechada (falta memoria para
-// as duas conexoes seguras ao mesmo tempo).
+// Quem pergunta a IA e o Peemo Sender no notebook, nao a placa: esta placa nao
+// consegue abrir as conexoes seguras dessas APIs (o core 4.0.0 nao valida
+// certificados ECC e, com o uso, falta memoria interna para os dois blocos de
+// 16 KB do TLS). Entao a placa manda a pergunta pela conexao que ja existe com
+// o Sender e mostra a resposta:
+//   placa -> Sender:  CHAT ASK <groq|claude> <chave> <pergunta>
+//   Sender -> placa:  CHAT PART <pedaco>  (varios, ate 200 bytes cada)
+//                     CHAT END            (resposta completa)
+//                     CHAT ERR <texto>    (erro, mostrado no lugar)
+// Sem o Sender conectado, a tela avisa para abri-lo.
+//
+// As chaves ficam na placa (Preferences "chat"), gravadas pela pagina
+// http://<placa>/chat, e vao junto com cada pergunta para o Sender pela rede
+// local (ou USB). O Sender nao as grava. A placa nunca mostra uma chave inteira.
+// Opcoes: Groq (modelo aberto, gratis com limite) ou Claude Haiku (pago).
 
 #include <Arduino.h>
-#include <functional>
-#include <HTTPClient.h>
-#include <NetworkClientSecure.h>
 #include <Preferences.h>
 #include <WebServer.h>
 #include <WiFi.h>
 #include "IDisplay.h"
-#include "CydChatCA.h"
 
 class CydChat {
 public:
-    // Fecha (true) ou libera (false) a conexao do Spotify; true = ja fechada.
-    std::function<bool(bool)> quietNet;
-
     void begin() {
         Preferences p;
         p.begin("chat", true);
@@ -41,27 +36,45 @@ public:
         _token = String(esp_random(), HEX);
     }
 
-    // Chamado pela task do Spotify a cada giro: a pergunta roda nela (a mesma
-    // task que ja faz HTTPS com sucesso), sem uma task propria de 10 KB.
-    void service() {
-        if (_state != SENDING) return;
-        String answer;
-        if (!hasKey()) answer = String("Falta a chave do ") + (_groq ? "Groq" : "Claude") + ". Configure em http://" + WiFi.localIP().toString() + "/chat";
-        else if (WiFi.status() != WL_CONNECTED) answer = "Sem Wi-Fi.";
-        else answer = request(_question);
-        String clean = toScreen(answer);
-        strlcpy(_answer, clean.c_str(), sizeof(_answer));
-        if (answer.length() && !answer.startsWith("Erro") && !answer.startsWith("Falta")) {
-            _lastQ = _question;
-            _lastA = answer.substring(0, 600);
-        }
-        _lineCount = countLines(_answer);
-        _fromWeb = false;
-        _state = DONE;
-    }
-
     bool hasKey() const { return (_groq ? _groqKey : _apiKey).length() > 0; }
     bool busy() const { return _state == SENDING; }
+
+    // Todo loop(): sem Sender, avisa; pergunta parada demais, desiste.
+    void update(bool pcConnected, unsigned long now) {
+        if (_state != SENDING) return;
+        if (!_sent && !pcConnected) {
+            finish("O chat usa o Peemo Sender: abra o Sender no notebook e conecte ao Peemo.");
+        } else if (_sent && now - _sentAt > ANSWER_TIMEOUT_MS) {
+            finish("O Sender nao respondeu. Tente de novo.");
+        }
+    }
+
+    // A linha "CHAT ASK ..." a mandar ao Sender, uma vez por pergunta.
+    bool takeOutgoing(String& line) {
+        if (_state != SENDING || _sent) return false;
+        if (!hasKey()) {
+            finish(String("Falta a chave do ") + (_groq ? "Groq" : "Claude") + ". Configure em http://" +
+                   WiFi.localIP().toString() + "/chat");
+            return false;
+        }
+        line = String("CHAT ASK ") + (_groq ? "groq " : "claude ") + (_groq ? _groqKey : _apiKey) + " " + _question;
+        _sent = true;
+        _sentAt = millis();
+        _incoming = "";
+        return true;
+    }
+
+    // Argumentos de um "CHAT ..." vindo do Sender (Protocol.cpp).
+    void onLine(const char* args) {
+        if (_state != SENDING || !_sent) return;
+        if (strncmp(args, "PART ", 5) == 0) {
+            if (_incoming.length() < CHAT_ANSWER_LEN) _incoming += args + 5;
+        } else if (strcmp(args, "END") == 0) {
+            finish(_incoming.length() ? _incoming : String("Erro: resposta vazia."));
+        } else if (strncmp(args, "ERR ", 4) == 0) {
+            finish(args + 4);
+        }
+    }
 
     // --- tela ----------------------------------------------------------------
     // Toque (borda de subida) no canvas 160x128. Retorna true para sair.
@@ -116,7 +129,7 @@ public:
                 key.trim();
                 if (_server->hasArg("apagar")) key = "";
                 bool valid = key.length() == 0 || (groq ? key.startsWith("gsk_") : key.startsWith("sk-ant-"));
-                if (valid) {
+                if (valid && key.indexOf(' ') < 0) {
                     Preferences p;
                     p.begin("chat", false);
                     p.putString(groq ? "qkey" : "key", key);
@@ -134,16 +147,12 @@ public:
                 p.begin("chat", false);
                 p.putString("prov", _groq ? "groq" : "claude");
                 p.end();
-                _lastQ = _lastA = "";
             }
             _server->sendHeader("Location", "/chat");
             _server->send(303);
         });
         server.on("/chat/perguntar", HTTP_POST, [this]() {
-            if (_server->arg("t") == _token) {
-                _fromWeb = true;
-                ask(_server->arg("q"));
-            }
+            if (_server->arg("t") == _token) ask(_server->arg("q"));
             _server->sendHeader("Location", "/chat");
             _server->send(303);
         });
@@ -152,11 +161,8 @@ public:
 private:
     enum State { IDLE, SENDING, DONE };
     enum View { VIEW_KEYS, VIEW_WAIT, VIEW_ANSWER };
-    static constexpr const char* CLAUDE_MODEL = "claude-haiku-5-5";
-    static constexpr const char* GROQ_MODEL = "openai/gpt-oss-20b";
-    static constexpr const char* SYSTEM = "Voce e o Peemo, um robozinho de mesa simpatico. Responda em portugues do Brasil, "
-                                          "em no maximo 3 frases curtas (ate 350 caracteres), texto simples, sem markdown, listas ou emojis.";
     static constexpr size_t CHAT_INPUT_LEN = 200, CHAT_ANSWER_LEN = 1400;
+    static constexpr unsigned long ANSWER_TIMEOUT_MS = 45000;
     static constexpr int KEY_Y = 22, KEY_PITCH = 19, KEY_H = 17, LINES = 8, COLS = 26;
     static constexpr int BTN_Y = 98, BTN_W = 37;
     static constexpr const char* ABC_ROWS[3] = {"qwertyuiop", "asdfghjkl?", "zxcvbnm,.!"};
@@ -165,15 +171,13 @@ private:
     String _apiKey, _groqKey, _token;
     volatile bool _groq = true;
     WebServer* _server = nullptr;
-    String _input;
-    bool _numbers = false, _fromWeb = false;
+    String _input, _incoming;
+    bool _numbers = false;
+    volatile bool _sent = false;
     volatile State _state = IDLE;
     View _view = VIEW_KEYS;
     char _question[CHAT_INPUT_LEN + 1] = "";
     char _answer[CHAT_ANSWER_LEN + 1] = "";
-    // Memoria curta: a ultima pergunta e resposta vao junto, para perguntas
-    // de continuacao ("e amanha?").
-    String _lastQ, _lastA;
     int _scroll = 0, _lineCount = 0;
     unsigned long _sentAt = 0;
 
@@ -181,177 +185,22 @@ private:
 
     void ask(String q) {
         q.trim();
+        q.replace('\n', ' ');
+        q.replace('\r', ' ');
         if (!q.length() || _state == SENDING) return;
         strlcpy(_question, q.c_str(), sizeof(_question));
         _view = VIEW_WAIT;
+        _sent = false;
         _sentAt = millis();
-        _state = SENDING;  // por ultimo: a task le _question depois disto
+        _state = SENDING;  // por ultimo: o loop() le _question depois disto
     }
 
-    // Uma pergunta para a IA. Retorna o texto ou "Erro ...".
-    String request(const char* question) {
-        // Roda na task do Spotify: fecha a conexao dele direto (sem esperar).
-        unsigned long t0 = millis();
-        if (quietNet) quietNet(true);
-        bool groq = _groq;
-        // Groq (formato OpenAI, o system vai como mensagem) e Claude usam a
-        // mesma lista de mensagens; muda o cabecalho e o envelope.
-        String history;
-        if (_lastQ.length()) {
-            history += "{\"role\":\"user\",\"content\":\"" + json(_lastQ) + "\"},";
-            history += "{\"role\":\"assistant\",\"content\":\"" + json(_lastA) + "\"},";
-        }
-        history += "{\"role\":\"user\",\"content\":\"" + json(question) + "\"}";
-        String body;
-        if (groq) {
-            body = String("{\"model\":\"") + GROQ_MODEL + "\",\"max_completion_tokens\":1024,\"reasoning_effort\":\"low\","
-                   "\"messages\":[{\"role\":\"system\",\"content\":\"" + SYSTEM + "\"}," + history + "]}";
-        } else {
-            body = String("{\"model\":\"") + CLAUDE_MODEL + "\",\"max_tokens\":1024,\"output_config\":{\"effort\":\"low\"},\"system\":\"" + SYSTEM +
-                   "\",\"messages\":[" + history + "]}";
-        }
-
-        String result;
-        // Ate 2 tentativas: as vezes o aperto de mao do TLS empaca (rede); com
-        // limite de 15 s, a segunda tentativa costuma passar.
-        for (int attempt = 0; attempt < 2; attempt++) {
-            if (attempt) { Serial.println("CHAT tentando de novo"); vTaskDelay(pdMS_TO_TICKS(500)); }
-            result = "";
-            NetworkClientSecure client;
-            client.setHandshakeTimeout(15);  // padrao: 120 s (a placa ficava presa)
-            // Esta placa (core 4.0.0) nao valida cadeias ECC como a do Groq (a
-            // assinatura nao confere). Por escolha do usuario, o Groq vai sem
-            // verificar o certificado: cifrado, mas sem conferir quem responde.
-            if (groq) client.setInsecure();
-            else client.setCACert(CYD_CHAT_CA);
-            HTTPClient http;
-            bool ok = groq ? http.begin(client, "https://api.groq.com/openai/v1/chat/completions")
-                           : http.begin(client, "https://api.anthropic.com/v1/messages");
-            if (!ok) {
-                result = "Erro: nao consegui conectar.";
-            } else {
-                http.setConnectTimeout(10000);
-                http.setTimeout(30000);
-                http.setReuse(false);  // fecha a conexao no fim (aberta, prende chaves da criptografia)
-                http.addHeader("content-type", "application/json");
-                if (groq) {
-                    http.addHeader("Authorization", "Bearer " + _groqKey);
-                } else {
-                    http.addHeader("anthropic-version", "2026-10-21");
-                    http.addHeader("x-api-key", _apiKey);
-                }
-                int code = http.POST(body);
-                String resp = code > 0 ? compact(http.getString()) : String();
-                http.end();
-                client.stop();
-                Serial.printf("CHAT %s %d em %lu ms, livre=%u\n", groq ? "groq" : "claude", code, millis() - t0, (unsigned)ESP.getFreeHeap());
-                if (code != 200 && resp.length()) Serial.printf("CHAT resposta: %.300s\n", resp.c_str());
-                if (code < 0) {  // diagnostico: erro do TLS e se o nome resolve
-                    char err[120] = "";
-                    int e = client.lastError(err, sizeof(err));
-                    IPAddress ip;
-                    bool dns = WiFi.hostByName(groq ? "api.groq.com" : "api.anthropic.com", ip);
-                    Serial.printf("CHAT tls=%d '%s' dns=%d %s maior=%u\n", e, err, dns, ip.toString().c_str(), (unsigned)ESP.getMaxAllocHeap());
-                }
-                if (code == 200) {
-                    if (resp.indexOf("\"stop_reason\":\"refusal\"") >= 0) result = "Desculpe, nao posso responder isso.";
-                    else if (groq) {  // choices[0].message.content
-                        int m = resp.indexOf("\"message\":");
-                        int c = m < 0 ? -1 : resp.indexOf("\"content\":\"", m);
-                        if (c >= 0) result = unjson(resp, c + 11);
-                    } else result = textBlock(resp, 0);
-                    if (!result.length()) {
-                        result = "Erro: resposta vazia.";
-                        Serial.printf("CHAT resposta: %.300s\n", resp.c_str());
-                    }
-                } else if (code == 401 || code == 403) {
-                    result = "Erro: chave da API invalida.";
-                } else if (code == 429 || code == 529) {
-                    result = groq ? "Erro: limite gratis atingido ou servico ocupado. Tente mais tarde." : "Erro: servico ocupado, tente de novo.";
-                } else if (code < 0) {
-                    result = "Erro de rede (" + String(code) + ").";
-                } else {
-                    String msg = field(resp, "\"message\":\"");
-                    result = "Erro " + String(code) + (msg.length() ? ": " + msg : String());
-                }
-                if (code >= 0) break;  // so repete em erro de rede
-            }
-        }
-        if (quietNet) quietNet(false);
-        return result;
-    }
-
-    // Texto do primeiro bloco "text" (blocos de raciocinio vem antes, vazios).
-    // Busca a partir de `from`; sem blocos com "type", pega o primeiro "text".
-    static String textBlock(const String& resp, int from) {
-        int at = from;
-        for (;;) {
-            int t = resp.indexOf("\"type\":\"text\"", at);
-            if (t < 0) break;
-            // o campo "text" pode vir antes ou depois de "type" no objeto
-            int open = resp.lastIndexOf('{', t);
-            int s = resp.indexOf("\"text\":\"", open);
-            if (s >= 0) return unjson(resp, s + 8);
-            at = t + 1;
-        }
-        int s = resp.indexOf("\"text\":\"", from);
-        return s < 0 ? String() : unjson(resp, s + 8);
-    }
-
-    // Tira espacos e quebras de linha fora das strings (o Google manda o JSON
-    // formatado; assim as buscas por "chave":"valor" funcionam nos dois).
-    static String compact(const String& s) {
-        String o;
-        o.reserve(s.length());
-        bool str = false;
-        for (unsigned i = 0; i < s.length(); i++) {
-            char c = s[i];
-            if (str) {
-                o += c;
-                if (c == '\\' && i + 1 < s.length()) o += s[++i];
-                else if (c == '"') str = false;
-            } else if (c == '"') { str = true; o += c; }
-            else if (c != ' ' && c != '\n' && c != '\r' && c != '\t') o += c;
-        }
-        return o;
-    }
-
-    static String field(const String& resp, const char* key) {
-        int s = resp.indexOf(key);
-        return s < 0 ? String() : unjson(resp, s + strlen(key));
-    }
-
-    // Le uma string JSON a partir de `i` (logo depois da aspa de abertura).
-    static String unjson(const String& s, int i) {
-        String o;
-        for (; i < (int)s.length() && s[i] != '"'; i++) {
-            char c = s[i];
-            if (c != '\\') { o += c; continue; }
-            if (++i >= (int)s.length()) break;
-            c = s[i];
-            if (c == 'n') o += '\n';
-            else if (c == 't') o += ' ';
-            else if (c == 'u' && i + 4 < (int)s.length()) {
-                unsigned cp = strtoul(s.substring(i + 1, i + 5).c_str(), nullptr, 16);
-                i += 4;
-                if (cp < 0x80) o += (char)cp;
-                else if (cp < 0x800) { o += (char)(0xC0 | (cp >> 6)); o += (char)(0x80 | (cp & 0x3F)); }
-                else o += '?';
-            } else o += c;  // \" \\ \/
-        }
-        return o;
-    }
-
-    static String json(const String& s) {
-        String o;
-        for (unsigned i = 0; i < s.length(); i++) {
-            char c = s[i];
-            if (c == '"' || c == '\\') { o += '\\'; o += c; }
-            else if (c == '\n') o += "\\n";
-            else if ((uint8_t)c < 0x20) o += ' ';
-            else o += c;
-        }
-        return o;
+    void finish(const String& answer) {
+        String clean = toScreen(answer);
+        strlcpy(_answer, clean.c_str(), sizeof(_answer));
+        _lineCount = countLines(_answer);
+        _incoming = "";
+        _state = DONE;
     }
 
     // Deixa so o que a fonte da tela desenha: ASCII e letras com acento de
@@ -473,7 +322,8 @@ private:
         String p = F("<!doctype html><meta charset=utf-8><meta name=viewport content='width=device-width'>");
         if (_state == SENDING) p += F("<meta http-equiv=refresh content=2>");
         p += F("<title>Chat do Peemo</title><body style='font-family:sans-serif;max-width:480px;margin:auto;padding:12px'>"
-               "<h2>Chat do Peemo</h2>");
+               "<h2>Chat do Peemo</h2><p style='color:#777'>As perguntas passam pelo Peemo Sender no notebook: ele precisa "
+               "estar aberto e conectado ao Peemo.");
         if (hasKey()) {
             p += "<form method=post action=/chat/perguntar><input type=hidden name=t value=" + _token +
                  "><input name=q maxlength=200 style='width:75%' placeholder='Pergunte algo' autofocus> <button>Enviar</button></form>";
@@ -485,11 +335,10 @@ private:
              "> Groq (gratis com limite diario)</label><br><label><input type=radio name=p value=claude onchange=this.form.submit()" +
              String(_groq ? "" : " checked") + "> Claude (Anthropic, pago por uso)</label></form>";
         keyForm(p, true, "Chave do Groq",
-                "Crie uma conta gratis em console.groq.com, va em API Keys e crie uma chave (comeca com gsk_). "
-                "Aviso: a placa nao consegue verificar o certificado do Groq, entao a conexao vai sem essa verificacao.",
-                "gsk_...");
+                "Crie uma conta gratis em console.groq.com, va em API Keys e crie uma chave (comeca com gsk_).", "gsk_...");
         keyForm(p, false, "Chave do Claude", "Crie em console.anthropic.com (cobrado por pergunta).", "sk-ant-...");
-        p += F("<p style='color:#777'>As chaves ficam so na placa. Qualquer pessoa na sua rede Wi-Fi consegue abrir esta pagina.");
+        p += F("<p style='color:#777'>As chaves ficam na placa e vao com cada pergunta para o Peemo Sender pela sua rede "
+               "local; o Sender nao as grava. Qualquer pessoa na sua rede Wi-Fi consegue abrir esta pagina.");
         s.send(200, "text/html; charset=utf-8", p);
     }
 

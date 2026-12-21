@@ -103,7 +103,16 @@ public:
         bool edge = touchedNow && !_menuWasTouched;
         _menuWasTouched = touchedNow;
 
-        if (!allowed) { _menuOpen = false; return false; }
+        if (!allowed) { _menuOpen = false; _menuShownLast = false; return false; }
+
+        // O toque que fechou o menu (FECHAR, um tema, CRT...) fica com o menu ate o
+        // dedo sair: senao a tela inicial o pega como "Hihi!" ou reabre o menu.
+        if (_menuShownLast && !_menuOpen && touchedNow) _swallowTouch = true;
+        _menuShownLast = _menuOpen;
+        if (_swallowTouch) {
+            if (touchedNow) return true;
+            _swallowTouch = false;
+        }
 
         if (!_menuOpen) {
             if (touchedNow && sx >= 100 && sx <= 220 && sy >= 196) {  // area do icone, com folga
@@ -113,7 +122,7 @@ public:
             return false;
         }
 
-        if (now - _menuLastActivity > (_menuPage == PAGE_MUSIC || _menuPage == PAGE_CHAT ? 300000UL : _menuPage == PAGE_NET || _menuPage == PAGE_FOCUS ? 60000UL : _menuPage >= PAGE_WEATHER ? 30000UL : MENU_IDLE_MS)) { _menuOpen = false; return true; }
+        if (now - _menuLastActivity > (_menuPage == PAGE_MUSIC || _menuPage == PAGE_CHAT ? 300000UL : _menuPage == PAGE_AI ? 120000UL : _menuPage == PAGE_NET || _menuPage == PAGE_FOCUS ? 60000UL : _menuPage >= PAGE_WEATHER ? 30000UL : MENU_IDLE_MS)) { _menuOpen = false; return true; }
         if (edge && now - _menuOpenedAt > 400) {
             _menuLastActivity = now;
             // pixel da tela -> canvas logico 160x128 (inverso do present())
@@ -133,6 +142,7 @@ public:
                 }
                 return true;
             }
+            if (_menuPage == PAGE_AI) { touchAi(lx, ly); return true; }
             if (_menuPage == PAGE_FOCUS || _menuPage == PAGE_WEATHER || _menuPage == PAGE_REMIND || _menuPage == PAGE_FOCUSCFG || _menuPage == PAGE_PHOTOS) {
                 if (ly < 18 && lx >= TOP_BTN_X - 6) {  // botao do canto superior
                     if (_menuPage == PAGE_FOCUS) _menuPage = PAGE_FOCUSCFG;
@@ -193,12 +203,15 @@ public:
     }
 
     CydDev* dev = nullptr;  // botao IA do menu
+    int aiCols = 26;        // letras por linha na pagina IA (o main pede 32 para o menu da Gatinho)
     CydFocus* focus = nullptr;
     CydGallery* gallery = nullptr;
     CydChat* chat = nullptr;  // pagina CHAT
     CydStandalone* standalone = nullptr;  // lembretes
 
     void closeMenu() { _menuOpen = false; }
+    // A captura (@SHOT) prende o loop por ~14 s: nao deixa o menu fechar por inatividade.
+    void menuKeepAlive(unsigned long now) { _menuLastActivity = now; }
 
     bool menuOpen() const { return _menuOpen; }
     bool musicOpen() const { return _menuOpen && _menuPage == PAGE_MUSIC; }
@@ -241,6 +254,7 @@ public:
         if (_menuPage == PAGE_FOCUSCFG) { renderFocusConfig(display, ar, ag, ab); return; }
         if (_menuPage == PAGE_PHOTOS) { renderPhotos(display, ar, ag, ab); return; }
         if (_menuPage == PAGE_CHAT) { if (chat) chat->render(display, ar, ag, ab); return; }
+        if (_menuPage == PAGE_AI) { renderAi(display, ar, ag, ab); return; }
         static const char* TITLES[] = {"MENU", "TEMA", "COR (TEMA DEFAULT)", "BRILHO %", "JOGOS", "REDE"};
         display.drawText(TITLES[_menuPage], 6, 3, ar, ag, ab);
         int count = pageCount(_menuPage);
@@ -291,12 +305,14 @@ public:
     }
 
 private:
-    enum MenuPage { PAGE_MAIN = 0, PAGE_THEME, PAGE_COLOR, PAGE_BRIGHT, PAGE_GAMES, PAGE_NET, PAGE_MUSIC, PAGE_FOCUS, PAGE_WEATHER, PAGE_REMIND, PAGE_FOCUSCFG, PAGE_PHOTOS, PAGE_CHAT };
+    enum MenuPage { PAGE_MAIN = 0, PAGE_THEME, PAGE_COLOR, PAGE_BRIGHT, PAGE_GAMES, PAGE_NET, PAGE_MUSIC, PAGE_FOCUS, PAGE_WEATHER, PAGE_REMIND, PAGE_FOCUSCFG, PAGE_PHOTOS, PAGE_CHAT, PAGE_AI };
     static const unsigned long MENU_IDLE_MS = 15000;
     static constexpr const char* MENU_THEMES[8] = {"DEFAULT", "GATINHO", "MATRIX", "P2M2", "PEEMO84", "GAMEBOY", "TAMAGOTCHI", "XP"};
     static constexpr const char* MENU_COLORS[6] = {"BLUE", "GREEN", "AMBER", "RED", "PINK", "WHITE"};
     static constexpr const char* MENU_BRIGHT[5] = {"100", "75", "50", "25", "10"};
     bool _menuOpen = false;
+    bool _menuShownLast = false;  // menu aberto na chamada anterior de updateMenu
+    bool _swallowTouch = false;   // ignorando o resto do toque que fechou o menu
     bool _menuWasTouched = false;
     MenuPage _menuPage = PAGE_MAIN;
     unsigned long _menuOpenedAt = 0;
@@ -469,6 +485,139 @@ private:
         renderRow(d, labels, r, g, b);
     }
 
+    // --- pagina IA: registro das ultimas atividades das IAs ---------------------------
+    // Lista (mais nova em cima), 2 linhas por item: "HH:MM Projeto (Cursor)" na cor e o
+    // texto embaixo. Tocar num item mostra o texto inteiro; o botao do canto liga/desliga
+    // a IA na tela inicial. As linhas cabem em aiCols letras (26 na fonte 6x8; o menu da Gatinho usa 32).
+    static const int AI_LIST_Y = 17, AI_PITCH = 21, AI_ROWS = 4;
+    static const int AI_BTN_Y = 102, AI_BTN_H = 24, AI_TEXT_LINES = 7;
+    int _aiTop = 0;           // primeiro item da lista na tela
+    uint32_t _aiDetail = 0;   // item aberto (id do registro), 0 = lista
+
+    // Copia ate maxCp letras (UTF-8); se nao couber, termina em "...". Devolve as letras.
+    static int cutText(const char* s, int maxCp, char* out, size_t cap) {
+        int total = 0;
+        for (const char* q = s; *q; q++) if (((uint8_t)*q & 0xC0) != 0x80) total++;
+        int keep = total <= maxCp ? total : maxCp - 3;
+        const char* q = s;
+        for (int n = 0; *q && n < keep; n++) {
+            q++;
+            while (((uint8_t)*q & 0xC0) == 0x80) q++;
+        }
+        size_t len = (size_t)(q - s);
+        if (len + 4 > cap) len = cap - 4;
+        memmove(out, s, len);  // out pode ser o proprio s
+        out[len] = '\0';
+        if (keep < total) strcat(out, "...");
+        return keep < total ? maxCp : total;
+    }
+
+    static void aiHeader(const CydDev::LogEntry& e, int cols, char* out, size_t cap) {
+        char head[64];
+        snprintf(head, sizeof(head), "%s %s", e.time, e.project[0] ? e.project : e.source);
+        int used = cutText(head, cols, out, cap);
+        if (e.project[0] && used + 3 + (int)strlen(e.source) <= cols && strlen(out) + strlen(e.source) + 4 < cap) {
+            strcat(out, " (");
+            strcat(out, e.source);
+            strcat(out, ")");
+        }
+    }
+
+    static void aiInk(const char* kind, uint8_t& r, uint8_t& g, uint8_t& b) {
+        if (!strcmp(kind, "error")) { r = 255; g = 110; b = 110; }
+        else if (!strcmp(kind, "ask")) { r = 255; g = 200; b = 80; }
+        else if (!strcmp(kind, "done") || !strcmp(kind, "say")) { r = g = b = 255; }
+        else { r = g = b = 190; }  // trabalhando (pensando, lendo, editando)
+    }
+
+    void renderAi(IDisplay& d, uint8_t r, uint8_t g, uint8_t b) const {
+        d.drawText("IA", 6, 3, r, g, b);
+        topButton(d, dev && dev->enabled() ? "IA SIM" : "IA NAO", r, g, b);
+        int count = dev ? dev->logCount() : 0;
+        int open = (dev && _aiDetail) ? dev->logFind(_aiDetail) : -1;
+        char line[96];
+        if (open >= 0) {  // um item inteiro, com quebra de linha por palavra
+            const CydDev::LogEntry& e = dev->logEntry(open);
+            aiHeader(e, aiCols, line, sizeof(line));
+            d.drawText(line, 3, AI_LIST_Y, r, g, b);
+            uint8_t ir, ig, ib;
+            aiInk(e.kind, ir, ig, ib);
+            const char* p = e.text;
+            for (int n = 0; n < AI_TEXT_LINES && *p; n++) {
+                while (*p == ' ') p++;
+                if (!*p) break;
+                const char* q = p;
+                const char* lastSpace = nullptr;
+                for (int cp = 0; *q && cp < aiCols; cp++) {
+                    if (*q == ' ') lastSpace = q;
+                    q++;
+                    while (((uint8_t)*q & 0xC0) == 0x80) q++;
+                }
+                if (*q && *q != ' ' && lastSpace) q = lastSpace;  // nao corta palavra
+                size_t len = (size_t)(q - p);
+                if (len >= sizeof(line)) len = sizeof(line) - 1;
+                memcpy(line, p, len);
+                line[len] = '\0';
+                if (n == AI_TEXT_LINES - 1 && *q) {  // ainda tem texto: termina em "..."
+                    char more[100];
+                    snprintf(more, sizeof(more), "%s...", line);
+                    cutText(more, aiCols, line, sizeof(line));
+                }
+                d.drawText(line, 3, AI_LIST_Y + 12 + n * 10, ir, ig, ib);
+                p = q;
+            }
+        } else if (!count) {
+            centered(d, "Nenhuma atividade ainda.", 44, 150, 150, 150);
+            centered(d, "Use o Claude ou o Cursor", 58, 120, 120, 120);
+            centered(d, "com o peemo-mini.", 68, 120, 120, 120);
+        } else {
+            for (int k = 0; k < AI_ROWS && _aiTop + k < count; k++) {
+                const CydDev::LogEntry& e = dev->logEntry(_aiTop + k);
+                int y = AI_LIST_Y + k * AI_PITCH;
+                aiHeader(e, aiCols, line, sizeof(line));
+                d.drawText(line, 3, y, r, g, b);
+                uint8_t ir, ig, ib;
+                aiInk(e.kind, ir, ig, ib);
+                cutText(e.text, aiCols, line, sizeof(line));
+                d.drawText(line, 3, y + 10, ir, ig, ib);
+            }
+        }
+        bool list = open < 0;
+        bool up = list && _aiTop > 0, down = list && _aiTop + AI_ROWS < count, clean = list && count > 0;
+        const char* labels[4] = {list ? "SOBE" : "", list ? "DESCE" : "", list ? "LIMPAR" : "", "VOLTAR"};
+        const bool on[4] = {up, down, clean, true};
+        for (int i = 0; i < 4; i++) {
+            if (!labels[i][0]) continue;
+            uint8_t cr = i == 3 ? 120 : on[i] ? r : 70, cg = i == 3 ? 120 : on[i] ? g : 70, cb = i == 3 ? 120 : on[i] ? b : 70;
+            d.drawRoundedRect(netButtonX(i), AI_BTN_Y, NET_BTN_W, AI_BTN_H, 4, cr, cg, cb);
+            uint8_t ink = on[i] ? 255 : 130;
+            d.drawText(labels[i], netButtonX(i) + (NET_BTN_W - (int)strlen(labels[i]) * 6 + 1) / 2, AI_BTN_Y + 9, ink, ink, ink);
+        }
+    }
+
+    void touchAi(int lx, int ly) {
+        if (_aiDetail && (!dev || dev->logFind(_aiDetail) < 0)) _aiDetail = 0;  // item saiu do registro
+        if (ly < 16 && lx >= TOP_BTN_X - 6) { if (dev) dev->toggle(); return; }
+        if (ly >= AI_BTN_Y - 3) {
+            for (int i = 0; i < 4; i++) {
+                if (lx < netButtonX(i) || lx >= netButtonX(i) + NET_BTN_W) continue;
+                if (i == 3) { if (_aiDetail) _aiDetail = 0; else _menuPage = PAGE_MAIN; return; }
+                if (_aiDetail || !dev) return;
+                int count = dev->logCount();
+                if (i == 0 && _aiTop > 0) _aiTop -= AI_ROWS;
+                else if (i == 1 && _aiTop + AI_ROWS < count) _aiTop += AI_ROWS;
+                else if (i == 2 && count) { dev->clearLog(); _aiTop = 0; }
+                if (_aiTop < 0) _aiTop = 0;
+                return;
+            }
+            return;
+        }
+        if (_aiDetail) { _aiDetail = 0; return; }  // toque no texto aberto volta para a lista
+        if (!dev || ly < AI_LIST_Y - 2) return;
+        int row = (ly - (AI_LIST_Y - 2)) / AI_PITCH;
+        if (row < AI_ROWS && _aiTop + row < dev->logCount()) _aiDetail = dev->logEntry(_aiTop + row).id;
+    }
+
     static const int NET_BTN_W = 37;
     static const int NET_BTN_Y = 90;
     static int netButtonX(int i) { return 3 + i * 39; }
@@ -561,7 +710,7 @@ private:
                     if (i == 12) { _menuPage = PAGE_CHAT; return; }
                     if (i == 11) { _menuPage = PAGE_PHOTOS; if (gallery) gallery->refresh(); return; }
                     if (i >= 8) { _menuPage = i == 8 ? PAGE_FOCUS : i == 9 ? PAGE_WEATHER : PAGE_REMIND; return; }
-                    if (i == 7) { if (dev) dev->toggle(); _menuOpen = false; return; }
+                    if (i == 7) { _menuPage = PAGE_AI; _aiTop = 0; _aiDetail = 0; return; }
                     _menuPage = (i == 0) ? PAGE_THEME : (i == 1) ? PAGE_COLOR : (i == 2) ? PAGE_BRIGHT : (i == 4) ? PAGE_GAMES : PAGE_NET;
                     if (_menuPage == PAGE_NET) _netAction = NET_TEST;  // mede ao abrir
                 }
