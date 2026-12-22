@@ -80,6 +80,12 @@ public:
     // Ha atividade de IA na tela agora (o LED fica apagado enquanto isso).
     bool showing() const { return _quietFor && millis() - _quietAt < _quietFor; }
 
+    // A IA parou esperando voce ("ask"): LED vermelho em qualquer tela (CydExtras::update)
+    // e Biruta surpresa (CydCat::Extras::surprised), ate a mensagem trocar ou 30 s.
+    static const unsigned long ALERT_MS = 30000UL;
+    bool alerting() const { return _alertAt && millis() - _alertAt < ALERT_MS; }
+    void dismissAlert() { _alertAt = 0; }  // o toque na tela troca a mensagem
+
     // Registro: 0 = mais recente. So mexido no loop() (apply), entao o menu le sem trava.
     int logCount() const { return _logCount; }
     const LogEntry& logEntry(int i) const { return _log[i]; }
@@ -109,6 +115,11 @@ public:
 
     // Chamar todo loop().
     void apply(Personality& personality, unsigned long now) {
+        if (_alertAt && !alerting()) {  // fim do alerta: mostra o que os outros projetos fizeram
+            _alertAt = 0;
+            if (_held.kind[0] && _enabled) { Pending h = _held; show(personality, h, now); }
+            _held.kind[0] = 0;
+        }
         Pending e;
         bool pending = false;
         portENTER_CRITICAL(&_mux);
@@ -125,35 +136,16 @@ public:
             if (_busyAt && now - _busyAt > 180000UL) clear(personality, now);
             return;
         }
-        const char* kind = e.kind;
         addLog(e);
         if (!_enabled) return;
-        if (!strcmp(kind, "idle")) { clear(personality, now); return; }
-        bool final = !strcmp(kind, "done") || !strcmp(kind, "error") || !strcmp(kind, "ask");
-        // ocupada: ate o proximo evento; aviso ou fim: enquanto o texto aparece
-        _quietAt = millis();
-        _quietFor = final ? 15000UL : 180000UL;
-
-        // Quem fala: o projeto (varios abertos ao mesmo tempo); sem ele, a IA. O balao
-        // mostra as ultimas 3 linhas: uma fala longa termina em "..." para o nome do
-        // projeto nao sair da tela (o texto inteiro fica na pagina IA do menu).
-        char message[256];  // = Personality::MESSAGE_CAPACITY + 1 (la e privado)
-        snprintf(message, sizeof(message), "%s: %s", e.project[0] ? e.project : e.source, e.text);
-        shorten(message, MESSAGE_MAX_CP);
-        if (!strcmp(kind, "ask")) {  // precisa de voce: aviso em tela cheia
-            char notify[256];
-            snprintf(notify, sizeof(notify), "THINKING %s", message);
-            personality.onNotifyCommand(notify, now);
-            _busyAt = 0;
+        // Durante o alerta, os avisos dos outros projetos esperam (o ultimo aparece no fim):
+        // senao o proximo "Lendo..." de um deles tiraria o recado da tela.
+        if (alerting() && strcmp(e.kind, "ask") &&
+            (strcmp(e.source, _askSource) || strcmp(e.project, _askProject))) {
+            if (strcmp(e.kind, "idle")) _held = e;
             return;
         }
-        // "say" = a IA respondeu algo no meio do trabalho: so fala (cara normal)
-        const char* face = !strcmp(kind, "read") ? "READING" : !strcmp(kind, "work") ? "BUILDING"
-                           : !strcmp(kind, "done") ? "FINISHED" : !strcmp(kind, "error") ? "ERROR"
-                           : !strcmp(kind, "say") ? "NEUTRAL" : "THINKING";
-        personality.onFaceCommand(face, now);
-        personality.onMessageCommand(message, now);
-        _busyAt = final ? 0 : (now | 1);
+        show(personality, e, now);
     }
 
     // Deixa no maximo maxCp letras (UTF-8): corta no fim de uma palavra e poe "...".
@@ -206,6 +198,9 @@ private:
     unsigned long _lineAt = 0;
     unsigned long _busyAt = 0;
     unsigned long _quietAt = 0, _quietFor = 0;
+    unsigned long _alertAt = 0;
+    Pending _held = {};  // ultimo aviso de outro projeto durante o alerta (kind "" = nenhum)
+    char _askSource[8] = "", _askProject[PROJECT_CAP] = "";
 
     static bool working(const char* kind) {
         return !strcmp(kind, "think") || !strcmp(kind, "read") || !strcmp(kind, "work");
@@ -245,7 +240,54 @@ private:
         strlcpy(n.text, e.text, sizeof(n.text));
     }
 
+    // Poe um aviso na tela inicial (rosto e balao).
+    void show(Personality& personality, const Pending& e, unsigned long now) {
+        const char* kind = e.kind;
+        _alertAt = 0;
+        _held.kind[0] = 0;
+        if (!strcmp(kind, "idle")) { clear(personality, now); return; }
+        bool final = !strcmp(kind, "done") || !strcmp(kind, "error");
+        // ocupada: ate o proximo evento; aviso ou fim: enquanto o texto aparece
+        _quietAt = millis();
+        _quietFor = final ? 15000UL : 180000UL;
+
+        // Quem fala: o projeto (varios abertos ao mesmo tempo); sem ele, a IA. O balao
+        // mostra as ultimas 3 linhas: uma fala longa termina em "..." para o nome do
+        // projeto nao sair da tela (o texto inteiro fica na pagina IA do menu).
+        char message[256];  // = Personality::MESSAGE_CAPACITY + 1 (la e privado)
+        const char* who = e.project[0] ? e.project : e.source;
+        // o pedido do Cursor ja diz o projeto na frase ("Cursor parado no projeto X!")
+        if (!strcmp(kind, "ask") && strstr(e.text, who)) strlcpy(message, e.text, sizeof(message));
+        else snprintf(message, sizeof(message), "%s: %s", who, e.text);
+        shorten(message, MESSAGE_MAX_CP);
+        if (!strcmp(kind, "ask")) {
+            // precisa de voce: LED vermelho (e, na Gatinho, a Biruta surpresa) por
+            // ate 30 s e a mensagem no balao ate a IA voltar a andar (ou 3 min). Nos outros
+            // temas vem antes o aviso em tela cheia (10 s), que esconderia a gata.
+            _alertAt = millis() | 1;
+            strlcpy(_askSource, e.source, sizeof(_askSource));
+            strlcpy(_askProject, e.project, sizeof(_askProject));
+            personality.onFaceCommand("THINKING", now);
+            personality.onMessageCommand(message, now);
+            if (personality.currentState().theme != Theme::CAT) {
+                char notify[256];
+                snprintf(notify, sizeof(notify), "THINKING %s", message);
+                personality.onNotifyCommand(notify, now);
+            }
+            _busyAt = now | 1;
+            return;
+        }
+        // "say" = a IA respondeu algo no meio do trabalho: so fala (cara normal)
+        const char* face = !strcmp(kind, "read") ? "READING" : !strcmp(kind, "work") ? "BUILDING"
+                           : !strcmp(kind, "done") ? "FINISHED" : !strcmp(kind, "error") ? "ERROR"
+                           : !strcmp(kind, "say") ? "NEUTRAL" : "THINKING";
+        personality.onFaceCommand(face, now);
+        personality.onMessageCommand(message, now);
+        _busyAt = final ? 0 : (now | 1);
+    }
+
     void clear(Personality& personality, unsigned long now) {
+        _alertAt = 0;
         _busyAt = 0;
         _quietFor = 0;
         personality.onFaceCommand("NEUTRAL", now);

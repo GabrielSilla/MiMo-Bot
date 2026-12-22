@@ -11,7 +11,7 @@
 # escura e azulada, como nas artes com cenario.
 #
 # Expressoes (artes com a gata na mesma pose, fundo preto): so o pedaco que muda vira
-# um remendo por cenario: muito feliz, brava, dormindo, boca fechada, boca meio aberta.
+# um remendo por cenario: muito feliz, brava, dormindo, surpresa, boca fechada, boca meio aberta.
 #
 # O que sai, para cada cenario k:
 #   - BG_k: a tela 320x240 inteira, RGB565 na ordem do host, com pontilhado.
@@ -128,7 +128,7 @@ public static class BirutaGen {
             }
             if (size > bestSize) { bestSize = size; best = next; }
         }
-        // keepAll: as outras ilhas (nuvenzinhas de bufo da brava) ficam, com alfa pelo
+        // keepAll: as outras ilhas (nuvenzinhas de bufo da brava, "!" da surpresa) ficam, com alfa pelo
         // brilho em todos os pixels (o miolo preto delas some).
         bool[] loose = new bool[n];
         for (int p = 0; p < n; p++) if (!bg[p] && label[p] != best) { if (keepAll) loose[p] = true; else bg[p] = true; }
@@ -228,13 +228,13 @@ public static class BirutaGen {
 
         // Expressoes: artes com a gata no mesmo lugar, so o rosto muda. De cada uma sai
         // o pedaco da tela que muda (retangulo na arte: x0, y0, x1, y1), por cenario.
-        // A brava leva as nuvenzinhas de bufo; o "Zzz" da dormindo sai (o firmware anima os seus).
-        string[] exFiles = { "biruta_muito_feliz.jpeg", "biruta_brava.jpeg", "biruta_boca_fechada.jpeg", "biruta_boca_meio_aberta.jpeg", "biruta_dormindo.jpeg" };
-        string[] exNames = { "FACE_HAPPY", "FACE_ANGRY", "MOUTH_SMILE", "MOUTH_HALF", "FACE_SLEEP" };
-        string[] exSlugs = { "feliz", "brava", "boca-fechada", "boca-meia", "dormindo" };
+        // A brava leva as nuvenzinhas de bufo e a surpresa o "!" e os risquinhos; o "Zzz" da dormindo sai (o firmware anima os seus).
+        string[] exFiles = { "biruta_muito_feliz.jpeg", "biruta_brava.jpeg", "biruta_boca_fechada.jpeg", "biruta_boca_meio_aberta.jpeg", "biruta_dormindo.jpeg", "biruta_surpresa.jpeg" };
+        string[] exNames = { "FACE_HAPPY", "FACE_ANGRY", "MOUTH_SMILE", "MOUTH_HALF", "FACE_SLEEP", "FACE_SURPRISE" };
+        string[] exSlugs = { "feliz", "brava", "boca-fechada", "boca-meia", "dormindo", "surpresa" };
         double[][] exArt = { new double[] { 300, 530, 1300, 1095 }, new double[] { 60, 50, 1545, 1095 },
                              new double[] { 590, 870, 1010, 1085 }, new double[] { 590, 870, 1010, 1085 },
-                             new double[] { 300, 520, 1300, 1095 } };
+                             new double[] { 300, 520, 1300, 1095 }, new double[] { 60, 430, 1545, 1095 } };
         int NX = exFiles.Length;
         int[][] exRect = new int[NX][];
         double[][][] exCat = new double[NX][][];
@@ -245,7 +245,7 @@ public static class BirutaGen {
             byte[] ex = Load(Path.Combine(artDir, exFiles[j]));
             float[] m = CatMask(ex, false);
             for (int p = 0; p < n; p++) if (m[p] > rainMask[p]) rainMask[p] = m[p];
-            exCat[j] = CatLayer(ex, j == 1 ? CatMask(ex, true) : m, exRect[j]);
+            exCat[j] = CatLayer(ex, j == 1 || j == 5 ? CatMask(ex, true) : m, exRect[j]);
         }
 
         // Cenarios e o ganho de cor da gata em cada um (medido nas artes com gata:
@@ -280,7 +280,7 @@ public static class BirutaGen {
         string[] pnames = { "LID_L", "LID_R" };
         for (int k = 0; k < 2; k++)
             sb.Append(F("constexpr int {0}_X = {1}, {0}_Y = {2}, {0}_W = {3}, {0}_H = {4};\n", pnames[k], rects[k][0], rects[k][1], rects[k][2], rects[k][3]));
-        sb.Append("// Expressoes (muito feliz, brava, dormindo) e bocas (fechada sorrindo, meio aberta).\n");
+        sb.Append("// Expressoes (muito feliz, brava, dormindo, surpresa) e bocas (fechada sorrindo, meio aberta).\n");
         for (int j = 0; j < NX; j++)
             sb.Append(F("constexpr int {0}_X = {1}, {0}_Y = {2}, {0}_W = {3}, {0}_H = {4};\n", exNames[j], exRect[j][0], exRect[j][1], exRect[j][2], exRect[j][3]));
         // Onde a gata esta em cada linha da tela (sem os bigodes): a chuva animada nao cai ali.

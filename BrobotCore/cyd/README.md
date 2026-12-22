@@ -50,6 +50,7 @@ ele só avisa e não troca. A porta COM pode ter outro número; veja no Gerencia
   (parado ~5, com dedo ~2000-2800). O Peemo só usa "houve toque", não a posição.
 - **LED RGB e toque** vivem em `include/CydExtras.h` (LED espelha a expressão; toque
   faz o Peemo ficar feliz e dizer "Hihi!" por 3 s). Só ativos com um PC conectado.
+  Exceção: quando a IA para esperando você (`ask`), o LED fica **vermelho** em qualquer tela até a mensagem trocar (no máximo 30 s) (`CydDev::alerting`).
 - **Filtro CRT desligado por padrão** (`DeviceSettings.h`): ampliado em 320x240 ele
   cria franja colorida e piora a imagem. `SCANLINES ON` ainda liga.
 - **A tela apaga quando o cliente desconecta** (de propósito, ver `main.cpp`): para
@@ -75,7 +76,7 @@ ele só avisa e não troca. A porta COM pode ter outro número; veja no Gerencia
 - **MUSICA (Spotify)**: controle pela Web API, sem PC. Exige Premium e um app em developer.spotify.com
   com retorno `http://127.0.0.1:8888/callback`. Login em `http://<IP da placa>` (PKCE; expira em ~6 meses).
 - O Spotify so e consultado com a tela MUSICA aberta (a cada 3 s); enquanto ela esta aberta e algo toca, o Peemo danca. Fora dela a conexao fica fechada para sobrar memoria.
-- **IA sem o Sender**: `peemo-mini/` envia o que o Claude Code e o Cursor fazem (Wi-Fi `/ai?s=&k=&t=&p=` ou USB `@AI|origem|tipo|texto|projeto`), com o nome da pasta do projeto e o começo da resposta da IA (`afterAgentResponse` do Cursor, `last_assistant_message` do Claude Code). A tela mostra "Projeto: texto". O botão IA do menu abre a página **IA**: registro das últimas 16 atividades (uma linha viva por projeto enquanto trabalha, uma por fala/fim/erro/pedido), SOBE/DESCE/LIMPAR, toque num item para ler inteiro, e o botão do canto liga/desliga a IA na tela inicial.
+- **IA sem o Sender**: `peemo-mini/` envia o que o Claude Code e o Cursor fazem (Wi-Fi `/ai?s=&k=&t=&p=` ou USB `@AI|origem|tipo|texto|projeto`), com o nome da pasta do projeto e o começo da resposta da IA (`afterAgentResponse` do Cursor, `last_assistant_message` do Claude Code). A tela mostra "Projeto: texto". O botão IA do menu abre a página **IA**: registro das últimas 16 atividades (uma linha viva por projeto enquanto trabalha, uma por fala/fim/erro/pedido), SOBE/DESCE/LIMPAR, toque num item para ler inteiro, e o botão do canto liga/desliga a IA na tela inicial. O Cursor não tem evento de "esperando aprovação": o gancho anota o `preToolUse`, e se o `postToolUse` não vem e nenhum programa do comando está rodando, o ajudante escondido (`-Segurar`) manda `ask`. Durante o alerta, avisos de outros projetos esperam (o último aparece no fim). Se o programa do comando começa a rodar depois do alerta (você aprovou), o ajudante manda `work`.
 
 - **FOCO (Pomodoro)**: foco, pausa e pausa longa a cada quatro (padrao 25/5/15), ajustaveis em AJUSTAR; AUTO inicia a fase seguinte sozinha. O tempo restante fica ao lado do icone de menu. CLIMA > TELA mostra/esconde o tempo na tela inicial; AVISOS > NOITE liga/desliga o silencio das 23h as 7h.
 - **CLIMA**: agora e os proximos dias (open-meteo, Assis-SP).
@@ -84,7 +85,7 @@ ele só avisa e não troca. A porta COM pode ter outro número; veja no Gerencia
 - **CHAT**: perguntas para uma IA na nuvem pelo teclado na tela ou por http://<IP da placa>/chat, sem precisar do notebook. Padrao: Groq (openai/gpt-oss-20b), gratis com limite diario (chave em console.groq.com). Opcional: Claude Haiku 5.5 (console.anthropic.com, pago por uso). O Gemini foi testado e nao funciona nesta placa: o core 4.0.0 nao valida cadeias de certificado ECC (Google, Groq, Anthropic), so RSA. Por isso o Groq vai com setInsecure (cifrado, sem verificar o certificado), por escolha do usuario; o Claude fica com a raiz GlobalSign embutida e, pelo mesmo motivo, provavelmente tambem falha. As chaves sao gravadas nessa pagina e ficam so na placa. Respostas curtas em portugues; a ultima pergunta vai junto para dar contexto.
 - **Tema GATINHO = Biruta em 320x240** (`include/CydCat.h`): a tela inicial do tema é desenhada na resolução real do painel,
   em 4 faixas de 320x64 sobre a memória do canvas (sem RAM extra). As artes de `cyd/art/` viram imagens fixas da tela
-  inteira (`include/CydBirutaArt.h`, ~1 MB de flash) e por cima o firmware anima olhos (piscar, olhar em volta,
+  inteira (`include/CydBirutaArt.h`, ~1,2 MB de flash) e por cima o firmware anima olhos (piscar, olhar em volta,
   olhos felizes/fechados/tristes/X), brilhos, ícones de atividade, clima, relógio grande no centro, **5 corações = bateria
   social** (ficam cinza ao longo do dia: 5 até 12h, 4 até 16h, 3 até 19h, 2 até 22h, 1 pulsando de madrugada), botão de
   menu em pílula e balão de fala com fonte lisa (Open Sans, com acentos).
@@ -95,6 +96,7 @@ ele só avisa e não troca. A porta COM pode ter outro número; veja no Gerencia
   - **Expressões em arte**: HAPPY (o "Hihi!" do toque) e ACHIEVEMENT usam `biruta_muito_feliz`; ANGRY usa `biruta_brava`
     (com os bufinhos); SLEEPING usa `biruta_dormindo` (sem o Zzz da arte: o firmware anima o dele). Boca fechada = `biruta_boca_fechada`; falando, a boca passa por fechada, meio aberta
     (`biruta_boca_meio_aberta`) e aberta (a da `biruta.jpeg`). Brava fala sem abrir a boca.
+    IA esperando você (`CydDev::alerting`) usa `biruta_surpresa`, com o "!" e os risquinhos da arte, no lugar da notificação em tela cheia; sai junto com o LED.
   - **Menu com orelhinhas**: no tema GATINHO as páginas do menu são gravadas (`CydMenuRecorder`) e redesenhadas em
     320x240 por `include/CydCatMenu.h`: fundo azul-marinho, botões de vidro com orelhinhas de gato, textos com acentos e
     título com ícone de gatinho. Os botões ficam onde o toque espera; só redesenha quando a página muda.

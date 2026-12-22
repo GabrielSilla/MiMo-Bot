@@ -33,18 +33,21 @@ public:
     }
 
     // Chamar todo loop(). `active` = há um PC conectado e nenhum minigame/STREAM
-    // em andamento; fora disso o LED apaga e o toque é ignorado.
+    // em andamento; fora disso o LED apaga e o toque é ignorado. A IA parada esperando
+    // você (dev->alerting()) deixa o LED vermelho até com menu ou jogo aberto.
     // `touchedNow` = há um dedo na tela (só é lido quando `active`).
     void update(Personality& personality, unsigned long now, bool active, bool touchedNow) {
+        bool alert = dev && dev->alerting();
         if (!active) {
-            setLed(false, false, false);
+            setLed(alert, false, false);
             _wasTouched = false;
             _tapAt = 0;
             return;
         }
 
         FaceState state = personality.currentState();
-        if (dev && dev->showing()) setLed(false, false, false);  // IA trabalhando: LED apagado
+        if (alert) setLed(true, false, false);
+        else if (dev && dev->showing()) setLed(false, false, false);  // IA trabalhando: LED apagado
         else updateLed(state);
         updateTouch(personality, state, now, touchedNow);
     }
@@ -735,6 +738,7 @@ private:
         if (touchedNow && !_wasTouched && now - _lastTapAt > TAP_DEBOUNCE_MS) {
             _lastTapAt = now;
             _tapAt = now;
+            if (dev) dev->dismissAlert();
             personality.onFaceCommand("HAPPY", now);
             personality.onMessageCommand(TAP_MESSAGE, now);
         }

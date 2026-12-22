@@ -206,6 +206,7 @@ void presentCatFrame(const FaceState& face) {
     CydCat::Extras extras;
     cydThemeColor(face.classicColor, extras.accentR, extras.accentG, extras.accentB);
     extras.forceArt = cydDev.forcedArt();
+    extras.surprised = cydDev.alerting();
     char focusText[8];
     if (cydFocus.started()) {
         cydFocus.clock(millis(), focusText, sizeof(focusText));

@@ -5,7 +5,8 @@ param(
     [string]$Endereco,
     [string]$Porta,
     [string]$Pasta = $env:USERPROFILE,
-    [switch]$SemTeste
+    [switch]$SemTeste,
+    [switch]$SemTelaAcesa  # nao segura a tela acesa enquanto a IA trabalha
 )
 $ErrorActionPreference = 'Stop'
 $utf8 = New-Object Text.UTF8Encoding($false)
@@ -38,7 +39,7 @@ function Update-Hooks($config, $events, $newEntry) {
     }
     if (-not $Desinstalar) {
         foreach ($name in $events) {
-            $list = @($config.hooks.$name | Where-Object { $_ }) + (& $newEntry)
+            $list = @($config.hooks.$name | Where-Object { $_ }) + (& $newEntry $name)
             $config.hooks | Add-Member -NotePropertyName $name -NotePropertyValue $list -Force
         }
     }
@@ -57,7 +58,7 @@ if (-not $Desinstalar) {
     }
     New-Item -ItemType Directory -Force $destino | Out-Null
     Copy-Item (Join-Path $PSScriptRoot 'peemo-hook.ps1') $destino -Force
-    Write-Json (Join-Path $destino 'config.json') ([ordered]@{ endereco = $Endereco; porta = $Porta })
+    Write-Json (Join-Path $destino 'config.json') ([ordered]@{ endereco = $Endereco; porta = $Porta; telaAcesa = -not $SemTelaAcesa })
 }
 
 if (Test-Path (Split-Path $claude)) {
@@ -73,16 +74,25 @@ if (Test-Path (Split-Path $claude)) {
 if (Test-Path (Split-Path $cursor)) {
     $config = Read-Json $cursor
     if (-not $config.version) { $config | Add-Member -NotePropertyName version -NotePropertyValue 1 -Force }
-    # So eventos que observam: os de permissao poderiam bloquear a IA.
-    Update-Hooks $config @('sessionStart', 'beforeSubmitPrompt', 'postToolUse', 'postToolUseFailure', 'afterAgentResponse', 'stop', 'sessionEnd') {
-        [pscustomobject]@{ command = (Get-Command-Line 'cursor'); timeout = 10 }
+    # O gancho so observa. No preToolUse ele nao responde nada (nem libera nem bloqueia):
+    # serve para saber que o Cursor parou esperando aprovacao. O matcher deixa de fora
+    # leituras e buscas, que nao pedem nada, para nao atrasar cada uma.
+    Update-Hooks $config @('sessionStart', 'beforeSubmitPrompt', 'preToolUse', 'postToolUse', 'postToolUseFailure', 'afterAgentResponse', 'stop', 'sessionEnd') {
+        param($name)
+        $entry = [ordered]@{ command = (Get-Command-Line 'cursor'); timeout = 10 }
+        if ($name -eq 'preToolUse') { $entry.matcher = 'Shell|Write|Edit|Replace|Delete|MCP|Web|Ask' }
+        [pscustomobject]$entry
     }
     Write-Json $cursor $config
     Write-Host "Cursor: ok ($cursor)"
 } else { Write-Host 'Cursor nao encontrado neste usuario.' }
 
 if ($Desinstalar) {
-    if (Test-Path $destino) { Remove-Item (Join-Path $destino 'peemo-hook.ps1'), (Join-Path $destino 'config.json'), (Join-Path $destino 'peemo.log') -ErrorAction SilentlyContinue }
+    # sem a pasta acordado, o processo da tela acesa (se estiver rodando) sai sozinho
+    if (Test-Path $destino) {
+        Remove-Item (Join-Path $destino 'peemo-hook.ps1'), (Join-Path $destino 'config.json'), (Join-Path $destino 'peemo.log') -ErrorAction SilentlyContinue
+        Remove-Item (Join-Path $destino 'acordado'), (Join-Path $destino 'espera'), (Join-Path $destino 'falas') -Recurse -ErrorAction SilentlyContinue
+    }
     Write-Host 'Peemo removido.'
 } elseif (-not $SemTeste) {
     & powershell -NoProfile -ExecutionPolicy Bypass -File $hook -Teste 'Peemo conectado!'

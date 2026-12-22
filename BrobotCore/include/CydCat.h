@@ -338,7 +338,7 @@ constexpr Col BUBBLE_INK = {32, 36, 58};
 
 enum class EyeMode : uint8_t { OPEN, HAPPY, CALM, CROSS };
 // Rosto desenhado inteiro (arte de expressao) em vez dos olhos animados.
-enum class FaceArt : uint8_t { NONE, HAPPY, ANGRY, SLEEP };
+enum class FaceArt : uint8_t { NONE, HAPPY, ANGRY, SLEEP, SURPRISE };
 // Boca: ART e a do rosto que esta na tela (aberta na arte normal e na muito feliz,
 // emburrada na brava); SMILE e HALF sao as artes de boca fechada e meio aberta.
 enum class Mouth : uint8_t { ART, SMILE, HALF };
@@ -371,6 +371,7 @@ public:
         uint8_t accentR = 0, accentG = 200, accentB = 210;  // cor escolhida em COR (botao de menu)
         const char* focusClock = nullptr;                   // tempo do Pomodoro, ou nullptr
         int forceArt = -1;                                  // "@ART n" (teste): cenario fixo; -1 = pela hora/clima
+        bool surprised = false;                             // a IA parou esperando voce: Biruta surpresa, com "!"
     };
 
     // A tela inicial do tema GATINHO e desenhada aqui; notificacoes nao.
@@ -386,6 +387,12 @@ public:
         if (ex.forceArt >= 0 && ex.forceArt < biruta::ART_COUNT) {
             f.art = ex.forceArt;
             f.rain = f.art == biruta::ART_CHUVA || f.art == biruta::ART_NOITE_CHUVA;
+        }
+        // o toque ("Hihi!") passa na frente por uns segundos
+        if (ex.surprised && s.expression != Expression::HAPPY) {
+            f.face = FaceArt::SURPRISE;
+            f.mouth = Mouth::ART;
+            f.sleeping = false;
         }
         for (int y = 0; y < SH; y += bandH) {
             int h = (y + bandH <= SH) ? bandH : SH - y;
@@ -546,13 +553,14 @@ private:
         if (f.face == FaceArt::HAPPY) blit(p, FACE_HAPPY[f.art], FACE_HAPPY_X, FACE_HAPPY_Y, FACE_HAPPY_W, FACE_HAPPY_H);
         if (f.face == FaceArt::ANGRY) blit(p, FACE_ANGRY[f.art], FACE_ANGRY_X, FACE_ANGRY_Y, FACE_ANGRY_W, FACE_ANGRY_H);
         if (f.face == FaceArt::SLEEP) blit(p, FACE_SLEEP[f.art], FACE_SLEEP_X, FACE_SLEEP_Y, FACE_SLEEP_W, FACE_SLEEP_H);
+        if (f.face == FaceArt::SURPRISE) blit(p, FACE_SURPRISE[f.art], FACE_SURPRISE_X, FACE_SURPRISE_Y, FACE_SURPRISE_W, FACE_SURPRISE_H);
         if (f.mouth == Mouth::SMILE) blit(p, MOUTH_SMILE[f.art], MOUTH_SMILE_X, MOUTH_SMILE_Y, MOUTH_SMILE_W, MOUTH_SMILE_H);
         if (f.mouth == Mouth::HALF) blit(p, MOUTH_HALF[f.art], MOUTH_HALF_X, MOUTH_HALF_Y, MOUTH_HALF_W, MOUTH_HALF_H);
         if (f.rain) drawRain(p, s.nowMs, f.art == ART_NOITE_CHUVA);
         if (f.face == FaceArt::NONE)
             for (int e = 0; e < 2; e++) drawEye(p, EYES[e], f, s.nowMs);
-        if (f.art == ART_NOITE && f.face != FaceArt::ANGRY) drawSparkles(p, s.nowMs);  // brava: sem brilhinhos
-        drawActivity(p, s, f);
+        if (f.art == ART_NOITE && f.face != FaceArt::ANGRY && f.face != FaceArt::SURPRISE) drawSparkles(p, s.nowMs);  // brava e surpresa: sem brilhinhos
+        if (f.face != FaceArt::SURPRISE) drawActivity(p, s, f);  // surpresa: os sinais ja estao na arte
     }
 
     // Copia um remendo da arte (w x h em x0, y0) para a faixa que esta sendo desenhada.
